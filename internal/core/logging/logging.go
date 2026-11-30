@@ -75,40 +75,59 @@ func ParseFormat(s string) (Format, error) {
 	return "", fmt.Errorf("unknown log format %q (auto, text, json, journal)", s)
 }
 
-// New returns a logger configured by opts.
+// New returns a logger configured by opts, which writes each record to
+// the output as it is logged. sentineld uses NewAsync.
 func New(opts Options) (*slog.Logger, error) {
-	out := opts.Output
-	if out == nil {
-		out = os.Stderr
+	r, err := opts.resolve()
+	if err != nil {
+		return nil, err
+	}
+	return slog.New(handler(r.format, r.out, r.level)), nil
+}
+
+// resolved is Options with its defaults applied and auto decided.
+type resolved struct {
+	out    io.Writer
+	level  slog.Leveler
+	format Format
+}
+
+func (opts Options) resolve() (resolved, error) {
+	r := resolved{out: opts.Output, level: opts.Level}
+	if r.out == nil {
+		r.out = os.Stderr
 	}
 	getenv := opts.Getenv
 	if getenv == nil {
 		getenv = os.Getenv
 	}
-	level := opts.Level
-	if level == nil {
-		level = slog.LevelInfo
+	if r.level == nil {
+		r.level = slog.LevelInfo
 	}
-
 	format, err := ParseFormat(string(opts.Format))
 	if err != nil {
-		return nil, err
+		return resolved{}, err
 	}
 	if format == FormatAuto {
 		format = FormatText
-		if f, ok := out.(*os.File); ok && IsJournalStream(f, getenv("JOURNAL_STREAM")) {
+		if f, ok := r.out.(*os.File); ok && IsJournalStream(f, getenv("JOURNAL_STREAM")) {
 			format = FormatJournal
 		}
 	}
+	r.format = format
+	return r, nil
+}
 
+// handler returns the handler of format (not auto) writing to out.
+func handler(format Format, out io.Writer, level slog.Leveler) slog.Handler {
 	hopts := &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr}
 	switch format {
 	case FormatJSON:
-		return slog.New(slog.NewJSONHandler(out, hopts)), nil
+		return slog.NewJSONHandler(out, hopts)
 	case FormatJournal:
-		return slog.New(newJournalHandler(out, level)), nil
+		return newJournalHandler(out, level)
 	default:
-		return slog.New(slog.NewTextHandler(out, hopts)), nil
+		return slog.NewTextHandler(out, hopts)
 	}
 }
 

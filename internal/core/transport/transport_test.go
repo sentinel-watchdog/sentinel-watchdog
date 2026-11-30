@@ -48,15 +48,30 @@ func echo(context.Context, authz.Peer, jsontext.Value) (any, *api.Error) {
 }
 
 // recorder is an audit log in memory. With err set, recording fails, for
-// every result or only failOn.
+// every result or only failOn. An outcome takes outcomeDelay to write,
+// within its ctx, whose time left on entry is outcomeLeft.
 type recorder struct {
-	mu      sync.Mutex
-	entries []audit.Entry
-	err     error
-	failOn  audit.Result
+	mu           sync.Mutex
+	entries      []audit.Entry
+	err          error
+	failOn       audit.Result
+	outcomeDelay time.Duration
+	outcomeLeft  time.Duration
 }
 
-func (r *recorder) Record(_ context.Context, e audit.Entry) (audit.Record, error) {
+func (r *recorder) Record(ctx context.Context, e audit.Entry) (audit.Record, error) {
+	if e.Result == audit.ResultOK || e.Result == audit.ResultFailed {
+		if deadline, ok := ctx.Deadline(); ok {
+			r.mu.Lock()
+			r.outcomeLeft = time.Until(deadline)
+			r.mu.Unlock()
+		}
+		select { // outcomeDelay is set before the server runs
+		case <-time.After(r.outcomeDelay):
+		case <-ctx.Done():
+			return audit.Record{}, ctx.Err()
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.err != nil && (r.failOn == "" || r.failOn == e.Result) {
@@ -313,12 +328,15 @@ func pipeServer(peer authz.Peer, bindings ...Binding) *Server {
 }
 
 // roundTrip writes raw to a server goroutine over a pipe and returns the
-// response line it gets back.
+// response line it gets back, once the server is done with the exchange
+// (an outcome is recorded after the response).
 func roundTrip(t *testing.T, s *Server, peer authz.Peer, peerErr error, raw string) api.Response {
 	t.Helper()
 	client, server := net.Pipe()
+	served := make(chan struct{})
+	defer func() { <-served }()
 	defer client.Close()
-	go s.serve(server, peer, peerErr)
+	go func() { defer close(served); s.serve(server, peer, peerErr) }()
 	go func() { _, _ = io.WriteString(client, raw) }()
 	resp, err := api.ReadResponse(client)
 	if err != nil {
@@ -587,6 +605,68 @@ func TestPrivilegedRequestsAreAudited(t *testing.T) {
 			}
 		})
 	}
+}
+
+// B-044: a command that ends near its exchange's deadline still gets its
+// answer when the outcome record takes longer than what is left: the
+// answer is written first, and the outcome still gets its own deadline.
+func TestAnswerBeforeASlowOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		op := Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin},
+			Run: func(context.Context, authz.Peer, jsontext.Value) (any, *api.Error) {
+				time.Sleep(DefaultTimeout - 100*time.Millisecond)
+				return "done", nil
+			}}
+		s := pipeServer(root, op)
+		rec := s.opts.Recorder.(*recorder)
+		rec.outcomeDelay = 2 * time.Second
+		resp := roundTrip(t, s, root, nil, `{"version":1,"command":"core.reload"}`+"\n")
+		if resp.Error != nil || string(resp.Result) != `"done"` {
+			t.Fatalf("response %+v", resp)
+		}
+		synctest.Wait()
+		var results []audit.Result
+		for _, e := range rec.recorded() {
+			results = append(results, e.Result)
+		}
+		if !slices.Equal(results, []audit.Result{audit.ResultIntent, audit.ResultOK}) {
+			t.Errorf("records %v", results)
+		}
+		rec.mu.Lock()
+		left := rec.outcomeLeft
+		rec.mu.Unlock()
+		if left != DefaultTimeout { // never what is left of the exchange (Q4)
+			t.Errorf("the outcome had %s, want its own %s", left, DefaultTimeout)
+		}
+	})
+}
+
+// Re-review 3e-3 R1: the outcome does not wait for the client to read the
+// answer: a slow reader would otherwise hold it past the socket's share of
+// a shutdown, and the audit log could close before it is written.
+func TestOutcomeDoesNotWaitForTheReader(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		op := Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo}
+		s := pipeServer(root, op)
+		rec := s.opts.Recorder.(*recorder)
+		client, server := net.Pipe()
+		served := make(chan struct{})
+		go func() { defer close(served); s.serve(server, root, nil) }()
+		go func() { _, _ = io.WriteString(client, `{"version":1,"command":"core.reload"}`+"\n") }()
+		synctest.Wait() // the answer waits for a reader that does not read
+		var results []audit.Result
+		for _, e := range rec.recorded() {
+			results = append(results, e.Result)
+		}
+		if !slices.Equal(results, []audit.Result{audit.ResultIntent, audit.ResultOK}) {
+			t.Errorf("records %v while the answer is not read", results)
+		}
+		if _, err := api.ReadResponse(client); err != nil {
+			t.Fatal(err)
+		}
+		_ = client.Close()
+		<-served
+	})
 }
 
 func TestListenRefusesPrivilegedCommandsWithoutAudit(t *testing.T) {

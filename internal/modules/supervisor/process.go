@@ -609,6 +609,11 @@ func launchFailure(err error) Failure {
 // process (runProcess) keeps the timing of its launch. With limits.memory
 // the leader is sampled every memorySampleInterval from the start of the
 // watch, and stopped once over the limit (memory.go).
+//
+// An adopted process may have ended while no loop watched it, so its end
+// and its due timers are ready at once, and select picks among them at
+// random. A timer is acted on only while the process still runs, so an
+// ended process is never reported recovered or running (B-022).
 func (in *instance) watch(ctx context.Context, s *service, lp launched, sinks []io.Closer, started time.Time) {
 	ran := in.rt.Clock.Now().Sub(started)
 	grace := in.rt.Clock.NewTimer(max(s.def.Process.StartupGrace-ran, 0))
@@ -617,7 +622,7 @@ func (in *instance) watch(ctx context.Context, s *service, lp launched, sinks []
 	defer stable.Stop()
 	sample := in.sampler(s)
 	defer sample.stop()
-	starting := true
+	starting := ran < s.def.Process.StartupGrace
 	for {
 		select {
 		case <-sample.c:
@@ -626,23 +631,47 @@ func (in *instance) watch(ctx context.Context, s *service, lp launched, sinks []
 			}
 			sample.rearm()
 		case <-lp.proc.Done():
-			if ctx.Err() != nil {
-				return // shutdown is not a failure; Stop records the end
-			}
-			closeAll(sinks)
-			exit, outErr := lp.proc.Result()
-			in.processExited(s, exit, outErr, starting)
-			in.release(ctx, s, lp.group)
+			in.recordEnd(ctx, s, lp, sinks, starting)
 			return
 		case <-grace.C():
+			if hasEnded(lp.proc) {
+				in.recordEnd(ctx, s, lp, sinks, starting)
+				return
+			}
 			starting = false
 			in.passedGrace(s)
 		case <-stable.C():
+			if hasEnded(lp.proc) {
+				in.recordEnd(ctx, s, lp, sinks, starting)
+				return
+			}
 			in.stable(s)
 		case <-ctx.Done():
 			return
 		}
 	}
+}
+
+// hasEnded reports whether p has ended, without waiting.
+func hasEnded(p proc) bool {
+	select {
+	case <-p.Done():
+		return true
+	default:
+		return false
+	}
+}
+
+// recordEnd records the end of the watched process lp of s, unless its loop
+// is ending: shutdown is not a failure, and Stop records the end.
+func (in *instance) recordEnd(ctx context.Context, s *service, lp launched, sinks []io.Closer, starting bool) {
+	if ctx.Err() != nil {
+		return
+	}
+	closeAll(sinks)
+	exit, outErr := lp.proc.Result()
+	in.processExited(s, exit, outErr, starting)
+	in.release(ctx, s, lp.group)
 }
 
 // passedGrace marks s running; a service seen for the first time, or

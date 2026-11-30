@@ -64,8 +64,8 @@ type outputSink struct {
 // A full journal is retried for at most journalRetryFor, then the line is
 // dropped and counted, never sent to the logger: the logger writes to the same
 // journald. Any other send error, such as a missing socket while journald
-// restarts, falls back to the logger, which keeps the logger's own risk of
-// blocking (B-004).
+// restarts, falls back to the logger, whose queue drops the line rather than
+// block when it is full (D-106).
 func (s *outputSink) line(text string) {
 	text = s.redact(text)
 	if !s.in.nativeJournal() {

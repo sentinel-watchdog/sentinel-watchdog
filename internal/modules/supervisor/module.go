@@ -278,7 +278,10 @@ type instance struct {
 	slots   chan struct{} // max_concurrent_checks
 	workers sync.WaitGroup
 	checks  sync.WaitGroup // check goroutines, stalled ones included
-	running atomic.Int64   // checks in flight
+	// audits holds the memory stops' audit records still being written
+	// after their bound (recordBounded): Stop waits for them last.
+	audits  sync.WaitGroup
+	running atomic.Int64 // checks in flight
 
 	saveMu sync.Mutex // one save at a time
 
@@ -617,12 +620,12 @@ func (in *instance) staleRecords() []string {
 }
 
 // Stop implements module.Configured: it ends the loops, stops the
-// processes the module owns, saves the state, then waits for the checks
-// still running. It never leaves a check or a process behind silently: one
-// that does not end keeps Stop waiting until ctx ends, and the daemon then
-// treats the instance as not stopped (D-078); a process's group record
-// stays for the next start. The processes are stopped even when a loop
-// did not end.
+// processes the module owns, waits for the audit records of memory
+// stops, saves the state, then waits for the checks still running. It
+// never leaves a check or a process behind silently: one that does not
+// end keeps Stop waiting until ctx ends, and the daemon then treats the
+// instance as not stopped (D-078); a process's group record stays for the
+// next start. The processes are stopped even when a loop did not end.
 func (in *instance) Stop(ctx context.Context) error {
 	if !in.startedOK {
 		return nil
@@ -635,7 +638,8 @@ func (in *instance) Stop(ctx context.Context) error {
 	}()
 	in.cancel()
 	var errs []error
-	if !waitGroup(ctx, &in.workers) {
+	loopsEnded := waitGroup(ctx, &in.workers)
+	if !loopsEnded {
 		errs = append(errs, errors.New("supervisor: service loops did not end in time"))
 	}
 	if left := in.stopRuns(ctx); left > 0 {
@@ -643,6 +647,12 @@ func (in *instance) Stop(ctx context.Context) error {
 	}
 	if left := in.stopProcesses(ctx); left > 0 {
 		errs = append(errs, fmt.Errorf("supervisor: %d processes did not end", left))
+	}
+	// Only the loops start audit writers: while one may still run, a Wait
+	// could race its Add at zero, which sync.WaitGroup forbids (review 3e-3
+	// R1). Stop fails then anyway.
+	if loopsEnded && !waitGroup(ctx, &in.audits) {
+		errs = append(errs, errors.New("supervisor: an audit record of a memory stop is still being written"))
 	}
 	in.mu.Lock()
 	in.gen++

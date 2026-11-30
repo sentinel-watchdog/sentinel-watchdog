@@ -1070,15 +1070,24 @@ func TestReloadOverTheSocket(t *testing.T) {
 	if err := json.Unmarshal(resp.Result, &res); err != nil || !slices.Equal(res.Restarted, []string{"alpha"}) {
 		t.Fatalf("result %+v %v", res, err)
 	}
-	recs, _, err := h.d.audit.Tail(context.Background(), 10)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var actions []string
-	for _, r := range recs {
-		actions = append(actions, r.Action+" "+string(r.Result))
-	}
+	// The answer comes before the outcome record (B-044): wait for it.
 	want := []string{"core.reload intent", "core.config_reload intent", "core.config_reload ok", "core.reload ok"}
+	var recs []audit.Record
+	var actions []string
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var err error
+		recs, _, err = h.d.audit.Tail(context.Background(), 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		actions = actions[:0]
+		for _, r := range recs {
+			actions = append(actions, r.Action+" "+string(r.Result))
+		}
+		if len(actions) >= len(want) || time.Now().After(deadline) {
+			break
+		}
+	}
 	if !slices.Equal(actions, want) {
 		t.Errorf("audit %v, want %v", actions, want)
 	}
