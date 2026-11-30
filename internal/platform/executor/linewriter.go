@@ -81,8 +81,9 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 
 // Close emits a last line without a newline, if any; after an abandoned
 // copy it does nothing (the copy's lines are lost already). Like every
-// emit, the last line can still block on a sink that stopped reading
-// (backlog B-004).
+// emit, the last line waits for the sink: sentineld's sinks do not wait
+// long (the logger's queue drops a line it cannot hold, a full journal is
+// retried briefly).
 func (w *LineWriter) Close() error {
 	if w.abandoned.Load() {
 		return nil

@@ -65,6 +65,9 @@ type Options struct {
 	// LogLevel is the level of Logger, which a reload changes in place;
 	// nil makes daemon.log.level a restart-required key.
 	LogLevel *slog.LevelVar
+	// LogRecordsDropped counts the log records Logger lost because its
+	// destination did not keep up (logging.Async.Dropped); nil: none.
+	LogRecordsDropped func() uint64
 }
 
 // ModuleState is where a module is in its lifecycle.
@@ -85,6 +88,8 @@ type Snapshot struct {
 	// NotifyDropped and LogDropped count events lost by the notification
 	// and the logging subscribers because their queue was full.
 	NotifyDropped, LogDropped uint64
+	// LogRecordsDropped counts log records lost (Options.LogRecordsDropped).
+	LogRecordsDropped uint64
 	// Channels holds the counters of every enabled notification channel,
 	// since the last reload that changed the channels.
 	Channels map[string]notify.Stats
@@ -107,12 +112,14 @@ type Daemon struct {
 	// returns; nil when none runs. Guarded by gate.
 	preparing chan struct{}
 
-	started   bool
-	stopped   bool
-	startedAt time.Time
-	server    *transport.Server
-	state     *state.Dir
-	audit     *audit.Log
+	started bool
+	stopped bool
+	// stopDeadline is the end of Stop's budget (StopDeadline).
+	stopDeadline time.Time
+	startedAt    time.Time
+	server       *transport.Server
+	state        *state.Dir
+	audit        *audit.Log
 	// recorder is the audit log as every runtime writer uses it (the
 	// control socket, Reload): one failure is published once, whoever
 	// finds it.
@@ -234,6 +241,12 @@ func (d *Daemon) current() view {
 
 // config returns the effective configuration.
 func (d *Daemon) config() *config.Config { return d.current().cfg }
+
+// StopDeadline is when the budget of Stop ended or ends: its start plus the
+// daemon.shutdown_timeout it read then; zero before Stop. What is left of
+// it bounds the work after Stop, such as writing the last log records, so
+// that both use one budget even if a reload changed the timeout.
+func (d *Daemon) StopDeadline() time.Time { return d.stopDeadline }
 
 // Start resolves the access groups and acquires the control socket, opens
 // the state directory, starts the event bus and the notification
@@ -472,6 +485,7 @@ func (d *Daemon) Stop(ctx context.Context) error {
 	d.mu.Unlock()
 	timeout := d.config().Daemon.ShutdownTimeout.Std()
 	deadline := d.clock.Now().Add(timeout)
+	d.stopDeadline = deadline
 	reserve := timeout / 4 // for the last deliveries
 	grace := reserve / 2   // for the workers to return once delivery is cancelled
 	// The control socket goes first: no new request while modules stop,
@@ -609,6 +623,9 @@ func (d *Daemon) waitFor(ctx context.Context, done <-chan struct{}, wait time.Du
 // returned.
 func (d *Daemon) Snapshot() Snapshot {
 	s := Snapshot{Modules: map[string]ModuleState{}, NotifyAbandoned: d.abandoned.Load()}
+	if d.opts.LogRecordsDropped != nil {
+		s.LogRecordsDropped = d.opts.LogRecordsDropped()
+	}
 	d.mu.Lock()
 	for _, m := range d.mods {
 		s.Modules[m.name] = m.state

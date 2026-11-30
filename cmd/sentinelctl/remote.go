@@ -161,6 +161,7 @@ func render(w io.Writer, cmd api.Command, result jsontext.Value) error {
 			fmt.Fprintf(tw, "%s\t%d\t%d\t%d\t%d\t%d\n", printable(c.Name), c.Delivered, c.Failed, c.Dropped, c.Suppressed, c.SuppressedLost)
 		}
 		fmt.Fprintf(tw, "\nevents dropped: notifications %d, log %d\n", st.NotifyDropped, st.LogDropped)
+		fmt.Fprintf(tw, "log records dropped: %d\n", st.LogRecordsDropped)
 		for _, dir := range st.IgnoredDirs {
 			fmt.Fprintf(tw, "ignored module directory: %s\n", printable(dir))
 		}

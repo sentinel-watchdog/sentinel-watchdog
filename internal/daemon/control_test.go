@@ -56,6 +56,7 @@ func (h *harness) call(t *testing.T, command, args string) api.Response {
 
 func TestControlStatus(t *testing.T) {
 	h, fake := controlHarness(t)
+	h.d.opts.LogRecordsDropped = func() uint64 { return 7 }
 	fake.Advance(90 * time.Second)
 	resp := h.call(t, api.CoreStatus.Name, "")
 	if resp.Error != nil {
@@ -66,7 +67,7 @@ func TestControlStatus(t *testing.T) {
 		t.Fatal(err)
 	}
 	if st.Version != "test" || st.UptimeSeconds != 90 || len(st.Channels) != 1 || st.Channels[0].Name != "ops" ||
-		len(st.IgnoredDirs) != 1 || len(st.Modules) != 4 {
+		len(st.IgnoredDirs) != 1 || len(st.Modules) != 4 || st.LogRecordsDropped != 7 {
 		t.Errorf("status %+v", st)
 	}
 }
@@ -75,11 +76,11 @@ func TestControlStatus(t *testing.T) {
 func TestStatusOfCopiesCounters(t *testing.T) {
 	h := newHarness(t)
 	st := h.d.statusOf(Snapshot{
-		NotifyDropped: 3, LogDropped: 4,
+		NotifyDropped: 3, LogDropped: 4, LogRecordsDropped: 10,
 		Channels: map[string]notify.Stats{"ops": {Delivered: 5, Failed: 6, Dropped: 7, Suppressed: 8, SuppressedLost: 9}},
 	})
 	c := st.Channels[0]
-	if st.NotifyDropped != 3 || st.LogDropped != 4 || c.Delivered != 5 || c.Failed != 6 || c.Dropped != 7 ||
+	if st.NotifyDropped != 3 || st.LogDropped != 4 || st.LogRecordsDropped != 10 || c.Delivered != 5 || c.Failed != 6 || c.Dropped != 7 ||
 		c.Suppressed != 8 || c.SuppressedLost != 9 {
 		t.Errorf("status %+v", st)
 	}
@@ -244,4 +245,18 @@ func TestUncleanStopKeepsTheStateDirLocked(t *testing.T) {
 		synctest.Wait()
 		_ = h.d.state.Close()
 	})
+}
+
+// Re-review 3e-3 R2: StopDeadline is the end of the budget Stop read once,
+// the one the last log records get: zero before Stop.
+func TestStopDeadline(t *testing.T) {
+	h, fake := controlHarness(t)
+	if !h.d.StopDeadline().IsZero() {
+		t.Fatal("a deadline before Stop")
+	}
+	start := fake.Now()
+	_ = h.d.Stop(context.Background()) // "broken" failed at start: an error, expected
+	if got, want := h.d.StopDeadline(), start.Add(h.cfg.Daemon.ShutdownTimeout.Std()); !got.Equal(want) {
+		t.Errorf("StopDeadline %v, want %v", got, want)
+	}
 }

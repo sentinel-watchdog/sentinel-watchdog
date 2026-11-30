@@ -219,6 +219,118 @@ func TestMemoryStopDoesNotWaitForTheAuditLog(t *testing.T) {
 	}
 }
 
+// B-021: an audit write stuck in the kernel, deaf to its ctx, holds the
+// memory stop back for auditTimeout at most (D-090 (5)), the intent
+// before the stop as the outcome after it. The writer is owned: Stop
+// waits for it after stopping the processes, and reports it when its own
+// deadline ends first (D-078).
+func TestMemoryStopBesideAStuckAuditWrite(t *testing.T) {
+	for _, on := range []audit.Result{audit.ResultIntent, audit.ResultOK} {
+		t.Run(string(on), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				l := &fakeLauncher{}
+				in := mustConfigureProcs(t, memFiles(""), l)
+				r := start(t, in, "")
+				synctest.Wait()
+				stuck := make(chan struct{})
+				r.audit.mu.Lock()
+				r.audit.stuck, r.audit.stuckOn = stuck, on
+				r.audit.mu.Unlock()
+				released := false
+				release := func() {
+					if !released {
+						released = true
+						close(stuck)
+					}
+				}
+				defer release()
+				l.setRSS(fixedRSS(memLimit + 1))
+				tick(memorySampleInterval)
+				if on == audit.ResultIntent {
+					if len(l.proc(0).stopCalls()) != 0 {
+						t.Fatal("stopped before the intent's bound")
+					}
+					tick(auditTimeout)
+				}
+				if len(l.proc(0).stopCalls()) != 1 {
+					t.Fatal("a stuck audit write held the memory stop back")
+				}
+				if on == audit.ResultOK {
+					tick(auditTimeout) // the outcome's bound
+				}
+				if s := statusOf(t, in, "worker"); s.LastFailure != string(FailureMemory) || s.Phase != phaseRestarting {
+					t.Errorf("status %+v", s)
+				}
+				want := map[audit.Result]string{audit.ResultIntent: "the process is stopped anyway",
+					audit.ResultOK: "could not record the outcome of a memory stop"}[on]
+				if !strings.Contains(r.logs.String(), want) {
+					t.Errorf("not logged: %q", want)
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+				defer cancel()
+				if err := in.Stop(ctx); err == nil || !strings.Contains(err.Error(), "audit") {
+					t.Errorf("Stop with a writer still stuck: %v", err)
+				}
+				release()
+				synctest.Wait()
+				_ = r.dir.Close()
+			})
+		})
+	}
+}
+
+// Review 3e-3 R9: the audit record of a memory stop runs in a goroutine
+// of the module's own; a panic there is recovered at that boundary, as
+// in the loop, logged without its value, and the stop goes on.
+func TestMemoryStopBesideAPanickingAuditor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, memFiles(""), l)
+		r := start(t, in, "")
+		defer r.stop(t)
+		synctest.Wait()
+		r.audit.mu.Lock()
+		r.audit.panics = true
+		r.audit.mu.Unlock()
+		l.setRSS(fixedRSS(memLimit + 1))
+		tick(memorySampleInterval)
+		if len(l.proc(0).stopCalls()) != 1 {
+			t.Fatal("the process was not stopped")
+		}
+		if logs := r.logs.String(); strings.Contains(logs, panicValue) || !strings.Contains(logs, "the process is stopped anyway") {
+			t.Errorf("logs:\n%s", logs)
+		}
+	})
+}
+
+// Review 3e-3 R1: module Stop that gives up on a loop still in a memory
+// stop does not wait for the audit writers: the loop may still start one
+// (its outcome), and an Add racing a Wait at zero is a WaitGroup misuse
+// (the race detector reports it; the runtime may panic).
+func TestStopGivesUpOnAMemoryStopInProgress(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, memFiles(""), l)
+		r := start(t, in, "")
+		synctest.Wait()
+		p := l.proc(0)
+		setStubborn(p)
+		l.setRSS(fixedRSS(memLimit + 1))
+		tick(memorySampleInterval) // the intent is written, the stop waits for the process
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := in.Stop(ctx); err == nil || !strings.Contains(err.Error(), "did not end in time") {
+			t.Errorf("Stop: %v", err)
+		}
+		p.end(executor.Exit{Code: -1, Signal: "SIGTERM"}, nil) // the loop records its outcome now
+		synctest.Wait()
+		if stop := entries(r, actionStop); len(stop) != 2 || stop[1].Result != audit.ResultOK {
+			t.Errorf("stop records %+v", stop)
+		}
+		_ = r.dir.Close()
+	})
+}
+
 // operate runs cmd on worker as the transport does, from a goroutine of
 // its own: without synctest.Wait, which only the test's goroutine calls.
 func operate(cmd api.Command) func(t *testing.T, r *rig, _ *fakeLauncher) {

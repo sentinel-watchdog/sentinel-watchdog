@@ -32,6 +32,9 @@ func TestMain(m *testing.M) {
 	case "probe":
 		modules = probeModules
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	case "hungstop":
+		modules = hungStopModules
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	case "slowstart", "hungstart":
 		modules = slowModules(os.Getenv(helperEnv) == "hungstart")
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
@@ -191,6 +194,98 @@ func startHelperWith(t *testing.T, env []string, args ...string) (*exec.Cmd, *bu
 	return nil, nil, nil // unreachable: t.Fatal
 }
 
+// B-004 (Q3): a log destination that closes, such as a pipe whose reader
+// has ended, never ends sentineld: it reloads and stops cleanly, its
+// records lost.
+func TestClosedLogPipeDoesNotEndTheDaemon(t *testing.T) {
+	path, _ := writeConfig(t, "")
+	cmd := exec.Command(os.Args[0], "-config", path)
+	cmd.Env = append(os.Environ(), helperEnv+"=run")
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	ready := make(chan bool, 1)
+	go func() {
+		lines := bufio.NewScanner(stderr)
+		for lines.Scan() {
+			if strings.Contains(lines.Text(), "sentineld ready") {
+				ready <- true
+				return
+			}
+		}
+		ready <- false
+	}()
+	select {
+	case ok := <-ready:
+		if !ok {
+			t.Fatal("sentineld exited before it was ready")
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("sentineld not ready after 30s")
+	}
+	_ = stderr.Close() // the reader ends: every later write gets EPIPE
+	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGTERM} {
+		time.Sleep(200 * time.Millisecond) // let the reload log first
+		if err := cmd.Process.Signal(sig); err != nil {
+			t.Fatalf("%s: %v (the daemon has ended)", sig, err)
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("exit: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("sentineld did not exit after SIGTERM")
+	}
+}
+
+// Review 3e-3 R5: SIGPIPE is handled from the first write: an invalid
+// configuration reported to a closed stderr still exits 1.
+func TestClosedStderrBeforeTheFirstWrite(t *testing.T) {
+	path, _ := writeConfig(t, "bogus: 1\n")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close() // nobody will ever read
+	cmd := exec.Command(os.Args[0], "-config", path)
+	cmd.Env = append(os.Environ(), helperEnv+"=run")
+	cmd.Stderr = w
+	err = cmd.Run()
+	_ = w.Close()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != exitFailure {
+		t.Errorf("exit: %v, want status %d", err, exitFailure)
+	}
+}
+
+// Re-review 3e-3 R6: with SIGPIPE handled, a version that cannot be
+// written is a failure, not a silent success.
+func TestVersionToAClosedStdout(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	cmd := exec.Command(os.Args[0], "-version")
+	cmd.Env = append(os.Environ(), helperEnv+"=run")
+	cmd.Stdout = w
+	err = cmd.Run()
+	_ = w.Close()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != exitFailure {
+		t.Errorf("exit: %v, want status %d", err, exitFailure)
+	}
+}
+
 // SIGTERM and SIGINT stop the daemon cleanly: exit 0 after "stopped".
 func TestSignalsStopTheDaemon(t *testing.T) {
 	for _, sig := range []syscall.Signal{syscall.SIGTERM, syscall.SIGINT} {
@@ -341,6 +436,51 @@ func (m slowStart) Start(ctx context.Context, _ module.Runtime) error {
 }
 
 func (slowStart) Stop(context.Context) error { return nil }
+
+// hungStop is a test module whose Stop never returns: the daemon's stop
+// uses its whole budget and ends unclean.
+type hungStop struct{}
+
+func (hungStop) Name() string                                               { return "a" }
+func (m hungStop) Configure(config.ModuleConfig) (module.Configured, error) { return m, nil }
+func (hungStop) Start(context.Context, module.Runtime) error                { return nil }
+func (hungStop) Stop(context.Context) error                                 { select {} }
+
+func hungStopModules(func([]byte) error) (*module.Registry, error) {
+	reg, err := daemon.Modules(nil)
+	if err != nil {
+		return nil, err
+	}
+	return reg, reg.Register(func() module.Module { return hungStop{} })
+}
+
+// Review 3e-3 R6: an unclean stop still writes its last records ("stop
+// incomplete") to a stderr that reads: Stop keeps part of its budget for
+// the end, and the flush has what is left of it.
+func TestUncleanStopLogsItsEnd(t *testing.T) {
+	path, _ := writeConfig(t, "modules:\n  a: {enabled: true}\n")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), "shutdown_timeout: 5s", "shutdown_timeout: 1s", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cmd, lines, _ := startHelperWith(t, []string{helperEnv + "=hungstop"}, "-config", path)
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	var rest []string
+	for lines.Scan() {
+		rest = append(rest, lines.Text())
+	}
+	if err := cmd.Wait(); err == nil {
+		t.Error("an unclean stop exited 0")
+	}
+	if !strings.Contains(strings.Join(rest, "\n"), "stop incomplete") {
+		t.Errorf("the last record is lost:\n%s", strings.Join(rest, "\n"))
+	}
+}
 
 // slowModules registers two slow test modules, "a" before "b".
 func slowModules(ignoreCtx bool) func(func([]byte) error) (*module.Registry, error) {

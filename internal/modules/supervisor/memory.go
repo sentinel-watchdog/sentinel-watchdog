@@ -164,10 +164,47 @@ func (in *instance) auditMemory(ctx context.Context, s *service, incident string
 	for k, v := range extra {
 		detail[k] = v
 	}
-	ctx, cancel := context.WithTimeout(ctx, auditTimeout)
-	defer cancel()
-	return in.rt.Audit.Record(ctx, module.AuditEntry{Action: actionStop, Target: s.def.Name, Result: result,
+	return in.recordBounded(ctx, module.AuditEntry{Action: actionStop, Target: s.def.Name, Result: result,
 		CorrelationID: incident, Detail: detail})
+}
+
+// Errors of recordBounded.
+var (
+	errAuditStuck    = errors.New("audit record still not written after " + auditTimeout.String())
+	errAuditPanicked = errors.New("audit record panicked")
+)
+
+// recordBounded records e and waits for it at most auditTimeout on the
+// module's clock, whether or not the write honours ctx: the audit log
+// honours it only while it waits for its files, and a write stuck in the
+// kernel must not keep an over-limit process running (D-090 (5), B-021).
+// The record goes on in a goroutine of in.audits, which Stop waits for.
+// No gate per service is needed: the log writes one record at a time, so
+// at most one write can be stuck, and the others end at their ctx.
+func (in *instance) recordBounded(ctx context.Context, e module.AuditEntry) error {
+	ctx, cancel := context.WithTimeout(ctx, auditTimeout)
+	done := make(chan error, 1)
+	in.audits.Add(1)
+	go func() {
+		defer in.audits.Done()
+		defer cancel()
+		defer func() { // a module boundary: the loop's own recover does not reach here
+			if recover() != nil {
+				in.log.Error("supervisor audit record panicked", "action", e.Action, "target", e.Target)
+				done <- errAuditPanicked
+			}
+		}()
+		done <- in.rt.Audit.Record(ctx, e)
+	}()
+	t := in.rt.Clock.NewTimer(auditTimeout)
+	defer t.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-t.C():
+		cancel()
+		return errAuditStuck
+	}
 }
 
 // outcomeMemory records the outcome of a memory stop, logging a failure.

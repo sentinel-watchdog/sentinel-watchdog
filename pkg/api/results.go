@@ -29,6 +29,10 @@ type Status struct {
 	NotifyAbandoned uint64 `json:"notify_abandoned"`
 	// LastReload is the outcome of the last reload, if any.
 	LastReload *ReloadInfo `json:"last_reload,omitempty"`
+	// LogRecordsDropped counts the daemon's own log records lost because
+	// the log destination did not keep up (a full stderr pipe, a stalled
+	// journald): sentineld drops them rather than wait.
+	LogRecordsDropped uint64 `json:"log_records_dropped"`
 }
 
 // ReloadInfo summarises a reload for status.

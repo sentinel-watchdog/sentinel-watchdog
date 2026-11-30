@@ -926,3 +926,22 @@ pattern, where it is used and why.
   [lint.go](../tests/docs/lint.go) out of `./...`, so it is in no package
   of the agent and no ADR-0015 layer, and `go run tests/docs/lint.go` and
   `go vet tests/docs/lint.go` name it directly (`task lint-docs`, D-104).
+- Closing a channel that many goroutines send on: a send on a closed
+  channel panics, so the senders of
+  [async.go](../internal/core/logging/async.go) hold a `sync.RWMutex` for
+  reading while they check `closed` and send (without waiting, `select`
+  with `default`), and `Close` takes it for writing to set `closed` and
+  close the channel. The owner ranges over the channel until it is closed.
+- SIGPIPE as an error: by default a Go program that writes to a broken
+  pipe on stdout or stderr dies of SIGPIPE. `signal.Notify(ch, SIGPIPE)`
+  in [main.go](../cmd/sentineld/main.go) turns it into an `EPIPE` error
+  from the write. `signal.Ignore` would do the same, but an ignored
+  signal stays ignored in the programs sentineld starts, and a shell
+  pipeline there would then never end on SIGPIPE.
+- Work handed back to the caller: `respond` in
+  [server.go](../internal/core/transport/server.go) returns the response
+  and a `func()` that records the outcome, and `serve` runs it in a
+  goroutine (`sync.WaitGroup.Go`) while it writes the response, then
+  waits for it. The closure captures what it needs (peer, command,
+  result), so the caller decides when and where it runs without knowing
+  what it does (B-044).

@@ -354,9 +354,23 @@ SIGTERM or SIGINT calls `Daemon.Stop`: running modules stop in reverse
 order, sharing `daemon.shutdown_timeout` (a quarter is kept for the last
 deliveries); the bus closes, the dispatcher delivers what is queued until
 the deadline (then delivery is abandoned, even when a module's router
-blocks), and the state directory closes. A log destination that blocks
-every write (a full stderr pipe) still blocks sentineld: bounded
-asynchronous logging is backlog B-004. A signal during start cancels it:
+blocks), and the state directory closes. `sentineld` logs through a bounded
+queue (`internal/core/logging/async.go`: 4096 records or 4 MiB), so a
+stuck log destination never blocks the daemon. Records that do not fit
+are dropped and counted, and so is a record whose write fails or is
+short; after
+the next successful write, one warning record reports
+`log records dropped: the log destination did not keep up` with
+`count=N` in the log's format (a short write that left part of a line is
+ended with a newline first). `audit.jsonl` never uses this queue; only
+its mirror in the log can be dropped. `sentinelctl status` shows
+`log records dropped: N` (`log_records_dropped` in `core.status` JSON).
+At exit, the queue flushes within what is left of
+`daemon.shutdown_timeout` from the start of the stop (all of it after a
+start that failed), and any remaining records are lost. `sentineld` handles `SIGPIPE` with `signal.Notify`
+instead of `signal.Ignore` (so supervised programs keep the default) and
+exits 1 on `-version` if stdout cannot be written. A signal during start
+cancels it:
 the module starting gets a cancelled context and no further module
 starts. From the first signal on, a second one ends the process at once.
 
