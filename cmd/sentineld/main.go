@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/audit"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
@@ -53,6 +54,13 @@ func main() {
 // run is main without the process exit, so tests can call it.
 func run(args []string, stdout, stderr io.Writer) int {
 	syscall.Umask(umask)
+	// A stderr or stdout that closes (a pipe whose reader ended) must not
+	// end sentineld: with SIGPIPE notified, a write to it fails with EPIPE
+	// and a log record is counted as dropped. It starts before the first
+	// write and is never stopped, so it still holds for a log writer left
+	// stuck at exit (review 3e-3 R5). Notify, not Ignore: an ignored signal
+	// is inherited by the programs the supervisor starts.
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	flags := flag.NewFlagSet("sentineld", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configFile := flags.String("config", config.DefaultMainFile, "central configuration `file`")
@@ -69,7 +77,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if *showVersion {
-		fmt.Fprintln(stdout, "sentineld", version.String())
+		if _, err := fmt.Fprintln(stdout, "sentineld", version.String()); err != nil {
+			return exitFailure // stdout is gone (EPIPE with SIGPIPE handled): nowhere to say so
+		}
 		return exitOK
 	}
 	if *validate {
@@ -106,11 +116,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 		_ = config.WriteDiagnostics(stderr, cfg, err) // stderr is all we have
 		return exitFailure
 	}
-	logger, level, err := newLogger(cfg.Daemon.Log, stderr)
+	logger, level, queue, err := newLogger(cfg.Daemon.Log, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "sentineld:", err)
 		return exitFailure
 	}
+	// The queued records are written before the exit, within what is left
+	// of the stop's budget (all of daemon.shutdown_timeout after a failed
+	// start). Past it they are lost: there is nowhere to say so.
+	var flushBy time.Time
+	defer func() {
+		if flushBy.IsZero() {
+			flushBy = time.Now().Add(cfg.Daemon.ShutdownTimeout.Std())
+		}
+		ctx, cancel := context.WithDeadline(context.Background(), flushBy)
+		defer cancel()
+		_ = queue.Close(ctx) // see above: the error has no reader left
+	}()
 	for _, w := range cfg.Warnings {
 		logger.Warn("configuration warning", "problem", w.String())
 	}
@@ -122,8 +144,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		logger.Warn("hostname unknown; events carry none", "error", err)
 	}
-	d := daemon.New(cfg, mods, daemon.Options{Logger: logger, LogLevel: level, Hostname: hostname,
-		Version: version.Version, Modules: reg.Availability(), Commands: reg.Commands(),
+	d := daemon.New(cfg, mods, daemon.Options{Logger: logger, LogLevel: level, LogRecordsDropped: queue.Dropped,
+		Hostname: hostname, Version: version.Version, Modules: reg.Availability(), Commands: reg.Commands(),
 		Load: func() (*config.Config, []module.Instance, error) { return daemon.Load(reg, *configFile) }})
 	// A signal during start cancels it: the module starting returns and no
 	// further module starts.
@@ -150,7 +172,11 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	logger.Info("stopping")
 	notify(logger, systemd, sdnotify.Stopping, sdnotify.Status("stopping"))
-	if err := d.Stop(context.Background()); err != nil {
+	err = d.Stop(context.Background())
+	// One budget for the stop and the flush: the deadline Stop used, read
+	// once by Stop, whatever a reload changed (re-review 3e-3 R2).
+	flushBy = d.StopDeadline()
+	if err != nil {
 		logger.Error("stop incomplete", "error", err)
 		return exitFailure
 	}
@@ -210,14 +236,15 @@ func readyStatus(s daemon.Snapshot) string {
 
 // newLogger builds the daemon's logger from daemon.log, which the
 // configuration has already validated, and returns its level, which a
-// reload changes in place.
-func newLogger(c config.Log, out io.Writer) (*slog.Logger, *slog.LevelVar, error) {
+// reload changes in place, and the queue in front of out, which never
+// lets a slow destination block sentineld (B-004).
+func newLogger(c config.Log, out io.Writer) (*slog.Logger, *slog.LevelVar, *logging.Async, error) {
 	level, err := logging.ParseLevel(c.Level)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	lv := new(slog.LevelVar)
 	lv.Set(level)
-	logger, err := logging.New(logging.Options{Level: lv, Format: c.Format, Output: out})
-	return logger, lv, err
+	logger, queue, err := logging.NewAsync(logging.Options{Level: lv, Format: c.Format, Output: out})
+	return logger, lv, queue, err
 }

@@ -19,6 +19,8 @@ uses [Semantic Versioning](https://semver.org/).
   notification channel, as sentineld does at start.
 - A warning for each process service or job that would run as root
   because it has no `user`; `user: root` silences it.
+- `sentinelctl status` shows `log records dropped: N`, and `core.status`
+  carries `log_records_dropped` (Phase 3e-3, D-106).
 
 ### Changed
 
@@ -32,6 +34,14 @@ uses [Semantic Versioning](https://semver.org/).
   validate` before upgrading.
 - sentineld refuses to start when the socket's lock file
   (`<socket>.lock`) gives group or others any permission: `chmod 600` it.
+- sentineld logs through a bounded queue (4096 records or 4 MiB): a log
+  destination that stops reading no longer blocks it. Records that do not
+  fit are dropped and counted, and one warning says how many once the
+  destination reads again; the audit log itself never goes through it.
+- For an operate or admin command, the answer and the audit outcome are
+  written at the same time: the outcome may reach the audit log just
+  after the client has its answer.
+- `sentineld -version` exits 1 when it cannot write its output.
 
 ### Fixed
 
@@ -40,6 +50,14 @@ uses [Semantic Versioning](https://semver.org/).
 - A test of the job clock that failed at random.
 - A reload did not report the new configuration's warnings in its
   result or log.
+- A memory stop waits for its audit records at most 5 s each, even when
+  a write is stuck in the kernel (B-021).
+- A process adopted after an operator's action or a reload that had
+  already ended is reported as ended, never as recovered or running
+  (B-022).
+- A command that finished near its deadline could lose its answer when
+  the audit outcome was slow (B-044).
+- A closed stderr or stdout no longer kills sentineld with SIGPIPE.
 
 ## [0.3.1] - 2026-11-24
 

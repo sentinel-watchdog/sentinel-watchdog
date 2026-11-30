@@ -154,7 +154,8 @@ func (d *Daemon) statusOf(snap Snapshot) api.Status {
 		ConfigDigest:  v.cfg.Digest,
 		LastReload:    v.lastReload,
 
-		NotifyAbandoned: snap.NotifyAbandoned,
+		NotifyAbandoned:   snap.NotifyAbandoned,
+		LogRecordsDropped: snap.LogRecordsDropped,
 	}
 	for _, name := range slices.Sorted(maps.Keys(snap.Channels)) {
 		c := snap.Channels[name]

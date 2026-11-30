@@ -159,23 +159,41 @@ type rig struct {
 
 // fakeAuditor records the entries of the module's audit log; fail, when
 // set, decides which entries are refused; hold, when set, keeps every
-// intent waiting until it is closed or ctx ends.
+// intent waiting until it is closed or ctx ends; stuck, when set, keeps
+// every record of result stuckOn (an intent by default) waiting until it
+// is closed, whatever ctx, as a write stuck in the kernel does.
 type fakeAuditor struct {
 	mu      sync.Mutex
 	entries []module.AuditEntry
 	fail    func(module.AuditEntry) bool
 	hold    chan struct{}
+	stuck   chan struct{}
+	stuckOn audit.Result
+	panics  bool // an intent panics with panicValue
 }
+
+// panicValue is what a panicking fakeAuditor panics with: it must never
+// reach the log.
+const panicValue = "audit-panic-SECRET"
 
 func (a *fakeAuditor) Record(ctx context.Context, e module.AuditEntry) error {
 	a.mu.Lock()
-	fail, hold := a.fail, a.hold
+	fail, hold, stuck, stuckOn, panics := a.fail, a.hold, a.stuck, a.stuckOn, a.panics
+	if stuckOn == "" {
+		stuckOn = audit.ResultIntent
+	}
 	a.mu.Unlock()
+	if panics && e.Result == audit.ResultIntent {
+		panic(panicValue)
+	}
 	if hold != nil && e.Result == audit.ResultIntent {
 		select {
 		case <-hold:
 		case <-ctx.Done():
 		}
+	}
+	if stuck != nil && e.Result == stuckOn {
+		<-stuck
 	}
 	if fail != nil && fail(e) {
 		return errors.New("audit: log broken")

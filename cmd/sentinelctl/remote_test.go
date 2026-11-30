@@ -53,7 +53,7 @@ func startDaemonWith(t *testing.T, prepare func(stateDir string)) string {
 		StateDir: filepath.Join(dir, "state"), ShutdownTimeout: config.Duration(5 * time.Second),
 	}}
 	d := daemon.New(cfg, nil, daemon.Options{
-		Logger: slog.New(slog.DiscardHandler), Version: "9.9.9",
+		Logger: slog.New(slog.DiscardHandler), Version: "9.9.9", LogRecordsDropped: func() uint64 { return 42 },
 		Modules:         map[string]config.ModuleAvailability{"supervisor": config.ModulePlanned},
 		PeerCredentials: func(*net.UnixConn) (authz.Peer, error) { return authz.Peer{UID: 0}, nil },
 	})
@@ -72,7 +72,7 @@ func TestRemoteCommands(t *testing.T) {
 		stdout []string
 		stderr string
 	}{
-		{[]string{"status", "-socket", socket}, exitOK, []string{"sentineld 9.9.9, up ", "MODULE", "supervisor", "planned", "CHANNEL", "audit chain: ok, last record 0"}, ""},
+		{[]string{"status", "-socket", socket}, exitOK, []string{"sentineld 9.9.9, up ", "MODULE", "supervisor", "planned", "CHANNEL", "audit chain: ok, last record 0", "log records dropped: 42"}, ""},
 		{[]string{"audit", "-socket", socket}, exitOK, []string{"audit chain: ok", "SEQ"}, ""},
 		{[]string{"audit", "-n", "0", "-socket", socket}, exitFailure, nil, "bad_request"},
 		{[]string{"audit", "-n", "5000", "-socket", socket}, exitFailure, nil, "bad_request"},

@@ -222,17 +222,30 @@ func (s *Server) takeSlot(root bool) bool {
 }
 
 // serve answers one connection: one request, one response, then close.
-// Every step happens before the exchange's deadline.
+// Every step happens before the exchange's deadline, except the outcome
+// record of a command that has run: it is written beside the response,
+// with a deadline of its own, so neither waits for the other. A slow
+// outcome never costs the client its answer (B-044), and a slow reader
+// never holds the outcome back past a shutdown (re-review 3e-3 R1). The
+// connection closes once the response is written; serve returns once the
+// outcome is recorded too.
 func (s *Server) serve(conn net.Conn, peer authz.Peer, peerErr error) {
 	defer conn.Close()
 	ex := &exchange{conn: conn, parent: s.ctx}
 	ex.limit(s.opts.Timeout)
 	defer func() { ex.cancel() }()
-	if err := api.WriteResponse(conn, s.respond(ex, peer, peerErr)); err != nil {
+	resp, outcome := s.respond(ex, peer, peerErr)
+	var recorded sync.WaitGroup
+	if outcome != nil {
+		recorded.Go(outcome)
+	}
+	if err := api.WriteResponse(conn, resp); err != nil {
 		// Too large, or the client is gone: try a short error, which fails
 		// harmlessly in the second case.
 		_ = api.WriteResponse(conn, s.fail("response could not be written", err))
 	}
+	_ = conn.Close() // the client has its answer; a second Close is harmless
+	recorded.Wait()
 }
 
 // exchange is one connection being served: the command shares its
@@ -255,21 +268,24 @@ func (e *exchange) limit(d time.Duration) {
 	e.ctx, e.cancel = context.WithDeadline(e.parent, deadline)
 }
 
-func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) api.Response {
+// respond runs the request read from ex and returns its response, and,
+// for a privileged command that has run, the recording of its outcome,
+// which the caller runs beside the writing of the response.
+func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) (api.Response, func()) {
 	req, err := api.ReadRequest(ex.conn)
 	if errors.Is(err, api.ErrUnsupportedVersion) {
-		return api.Fail(api.CodeUnsupportedVersion, fmt.Sprintf("this daemon speaks protocol version %d", api.Version))
+		return api.Fail(api.CodeUnsupportedVersion, fmt.Sprintf("this daemon speaks protocol version %d", api.Version)), nil
 	}
 	if err != nil {
-		return api.Fail(api.CodeBadRequest, "malformed request: "+err.Error())
+		return api.Fail(api.CodeBadRequest, "malformed request: "+err.Error()), nil
 	}
 	if peerErr != nil {
 		s.opts.Logger.Warn("control socket: peer credentials unavailable", "command", req.Command, "error", peerErr)
-		return api.Fail(api.CodeUnavailable, peerErr.Error())
+		return api.Fail(api.CodeUnavailable, peerErr.Error()), nil
 	}
 	b, ok := s.commands[req.Command]
 	if !ok {
-		return api.Fail(api.CodeUnknownCommand, fmt.Sprintf("unknown command %q", req.Command))
+		return api.Fail(api.CodeUnknownCommand, fmt.Sprintf("unknown command %q", req.Command)), nil
 	}
 	policy := s.policy.Load()
 	privileged := b.Command.Tier != api.TierRead
@@ -281,13 +297,13 @@ func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) api.Respo
 			_ = s.record(ex.ctx, peer, b.Command, target, audit.ResultDenied, "",
 				map[string]string{"tier": string(policy.Tier(peer))})
 		}
-		return api.Response{Version: api.Version, Error: denied}
+		return api.Response{Version: api.Version, Error: denied}, nil
 	}
 	if b.Timeout > s.opts.Timeout {
 		ex.limit(b.Timeout) // authorized: only now may it hold the connection longer
 	}
 	if !privileged {
-		return s.run(ex.ctx, b, peer, req.Args)
+		return s.run(ex.ctx, b, peer, req.Args), nil
 	}
 	// Fail closed: the command runs only once its intent is durable.
 	correlation := rand.Text()
@@ -296,7 +312,7 @@ func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) api.Respo
 		if errors.Is(err, audit.ErrBroken) {
 			message = "the audit chain is broken; operate and admin commands are refused until the evidence is restored (see sentinelctl status)"
 		}
-		return api.Fail(api.CodeUnavailable, message)
+		return api.Fail(api.CodeUnavailable, message), nil
 	}
 	// The command may record its own records on behalf of this request
 	// (a module's action that outlives the exchange): they carry its id.
@@ -306,13 +322,16 @@ func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) api.Respo
 		result, detail = audit.ResultFailed, map[string]string{"code": string(resp.Error.Code)}
 	}
 	// The command has run: its outcome is recorded even if the exchange's
-	// deadline has passed, within a deadline of its own. A failure here is
+	// deadline has passed, within a deadline of its own, never shorter (an
+	// outcome that cannot wait for the log marks it broken). A failure is
 	// reported by the recorder (the daemon is then degraded); the client
-	// still gets the command's response.
-	done, cancel := context.WithTimeout(context.WithoutCancel(ex.ctx), s.opts.Timeout)
-	defer cancel()
-	_ = s.record(done, peer, b.Command, target, result, correlation, detail)
-	return resp
+	// already has the command's response.
+	base := context.WithoutCancel(ex.ctx)
+	return resp, func() {
+		done, cancel := context.WithTimeout(base, s.opts.Timeout)
+		defer cancel()
+		_ = s.record(done, peer, b.Command, target, result, correlation, detail)
+	}
 }
 
 // run runs a bound command and encodes its result.

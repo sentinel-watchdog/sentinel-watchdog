@@ -64,9 +64,12 @@ exchange has a 5 s deadline. Once the request is authorized,
 `supervisor logs` gets 15 s and `reload` up to 20 min 5 s (twice the
 largest allowed `shutdown_timeout`, plus 5 s); the reload itself is
 bounded by twice the running `shutdown_timeout`. A deadline does not undo
-an action already started: a supervisor action may go on, and a late
-outcome record can lose the answer (B-044), so check `status` and `audit`
-before retrying. The request decoder is strict and
+an action already started: a supervisor action may go on, so check
+`status` and `audit` before retrying. For an operate or admin command
+that has run, `sentineld` writes the answer and records the outcome
+concurrently (the outcome keeps its own 5 s deadline), so a slow audit
+write does not cost the client its answer and a slow reader does not
+hold the outcome. The request decoder is strict and
 fuzzed. Outside Linux there are no peer credentials, and every request is
 refused (`unavailable`).
 
@@ -139,6 +142,4 @@ CI artifact of a commit you have reviewed.
   its group ([supervisor](supervisor.md#process-services), T-15).
 - A size limit, rate limit or rotation for `file` output: a supervised
   program can fill the file system that holds its output file (T-19).
-- Logging that cannot block the daemon when its destination stops reading
-  (B-004).
 - The firewall and its gates (T-04, T-05): Phase 4.

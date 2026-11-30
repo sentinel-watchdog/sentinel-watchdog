@@ -415,9 +415,14 @@ limits:
 - Audit: each stop is recorded before it happens and its outcome after:
   action `supervisor.stop`, actor `daemon`, the service as target,
   `trigger: memory_limit`, `rss_bytes` and `limit_bytes`, the incident as
-  correlation id. The intent is waited for at most 5 seconds; a broken
-  audit log is logged but does not prevent the stop, which protects the
-  host.
+  correlation id. Both the intent and the outcome are waited for at most
+  5 seconds, even if the write is stuck in the kernel and ignores its
+  deadline: the write runs in a goroutine the module owns, and module
+  `Stop` waits for it after stopping the processes, once the service
+  loops have ended, and reports a write
+  still stuck as a stop that did not finish (D-078). A panic in that
+  write is recovered and logged without its value. A broken audit log is
+  logged but does not prevent the stop, which protects the host.
 - Only memory: any other limit (`cpu`, `open_files`, …) is refused rather
   than accepted and ignored (D-021). Where sentineld cannot sample
   processes (outside Linux), a service with `limits.memory` is not
