@@ -58,7 +58,10 @@ Complete examples are in
 [configs/supervisor/process.yaml](../configs/supervisor/process.yaml),
 [configs/supervisor/systemd.yaml](../configs/supervisor/systemd.yaml) and
 [configs/supervisor/jobs.yaml](../configs/supervisor/jobs.yaml)
-(`examples/supervisor/` in the tarball).
+(`examples/supervisor/` in the tarball). For a ready profile that defines
+no process service (only a job and observation), see
+[configs/examples/linux-server/](../configs/examples/linux-server/)
+(`examples/linux-server/` in the tarball).
 
 Rules for every entry:
 

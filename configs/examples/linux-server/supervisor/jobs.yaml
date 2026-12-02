@@ -1,0 +1,9 @@
+# Scheduled jobs (docs/supervisor.md). This one only reads: once an hour it
+# writes the use of the root file system to the supervisor's log
+# (sentinelctl supervisor logs disk-usage).
+version: 1
+jobs:
+  - name: disk-usage
+    schedule: "@hourly"
+    script: "exec df -P /"
+    user: nobody

@@ -28,14 +28,14 @@ set -eu
 	exit 2
 }
 readonly SCRIPTS="$1/packaging/scripts" WORK=/tmp/scripts-test
-readonly STUBBED="systemctl deb-systemd-invoke rc-service rc-update groupadd addgroup getent"
+readonly STUBBED="systemctl deb-systemd-invoke rc-service rc-update groupadd addgroup getent sentineld"
 failures=0
 cases=0
 
 # Where each stubbed command lives, so the scripts find it on their own PATH.
 stub_path() {
 	case $1 in
-		systemctl | deb-systemd-invoke | getent) echo "/usr/bin/$1" ;;
+		systemctl | deb-systemd-invoke | getent | sentineld) echo "/usr/bin/$1" ;;
 		*) echo "/usr/sbin/$1" ;;
 	esac
 }
@@ -52,6 +52,7 @@ reset() {
 	for name in $STUBBED; do
 		write_stub "$(stub_path "$name")" "$name"
 	done
+	write_timeout_stub
 	# After a stop, systemd reports the unit inactive unless a case says otherwise.
 	prints systemctl show inactive
 	chmod 0755 /etc /var /var/lib
@@ -60,15 +61,44 @@ reset() {
 
 write_stub() {
 	rm -f "$1"
+	# sentineld also reports a PATH in its own environment (sh sets a
+	# default one when it gets none, so the shell variable cannot tell).
+	extra=:
+	# shellcheck disable=SC2016 # expanded by the stub when it runs
+	[ "$2" != sentineld ] || extra='! tr "\000" "\n" </proc/$$/environ | grep -q "^PATH=" || echo "sentineld saw PATH" >>'"$WORK/calls"
 	cat >"$1" <<-EOF
 		#!/bin/sh
 		echo "$2 \$*" >>$WORK/calls
+		$extra
+		[ -z "\${SENTINEL_TEST_LEAK:-}" ] || echo "$2 saw SENTINEL_TEST_LEAK" >>$WORK/calls
 		[ -f "$WORK/stdout.$2.\${1:-}" ] && cat "$WORK/stdout.$2.\${1:-}"
 		[ -f "$WORK/rc.$2.\${1:-}" ] && exit "\$(cat "$WORK/rc.$2.\${1:-}")"
 		[ -f $WORK/rc.$2 ] && exit "\$(cat $WORK/rc.$2)"
 		exit 0
 	EOF
 	chmod 0755 "$1"
+}
+
+# write_timeout_stub replaces timeout with one that records its arguments
+# in $WORK/timeout and runs the command, so a case sees the time limit and
+# the command line the check runs under (re-review 3e-4 R4).
+write_timeout_stub() {
+	rm -f /usr/bin/timeout
+	cat >/usr/bin/timeout <<-EOF
+		#!/bin/sh
+		echo "\$*" >>$WORK/timeout
+		shift
+		exec "\$@"
+	EOF
+	chmod 0755 /usr/bin/timeout
+}
+
+# want_timeout: the check ran once, under a 30 s limit, with an empty
+# environment.
+want_timeout() {
+	got=$(cat "$WORK/timeout" 2>/dev/null || true)
+	[ "$got" = "30 env -i /usr/bin/sentineld -validate -config /etc/sentinel/sentinel.yaml" ] \
+		|| fail "timeout ran: \"$got\""
 }
 
 # Helpers for the arrange step of a case.
@@ -81,14 +111,15 @@ absent() { rm -f "$(stub_path "$1")"; }
 group_exists() { echo "sentinel:x:990:" >>/etc/group; }
 
 # run <script> [args...]: runs packaging/scripts/<script>, keeps its status,
-# stdout+stderr in $WORK/out.
+# its stdout in $WORK/stdout, its stderr in $WORK/stderr, both in $WORK/out.
 run() {
 	script=$SCRIPTS/$1
 	shift
 	set +e
-	sh "$script" "$@" </dev/null >"$WORK/out" 2>&1
+	sh "$script" "$@" </dev/null >"$WORK/stdout" 2>"$WORK/stderr"
 	status=$?
 	set -e
+	cat "$WORK/stdout" "$WORK/stderr" >"$WORK/out"
 }
 
 fail() {
@@ -108,6 +139,12 @@ $(cat "$WORK/want")"
 }
 want_no_calls() { [ ! -s "$WORK/calls" ] || fail "unexpected calls: $(cat "$WORK/calls")"; }
 want_output() { grep -q -- "$1" "$WORK/out" || fail "output does not contain \"$1\""; }
+# want_stderr_only <text>: on stderr, never on stdout (a package manager's
+# stdout is its own: dpkg and rpm scripts write messages to stderr).
+want_stderr_only() {
+	grep -q -- "$1" "$WORK/stderr" || fail "stderr does not contain \"$1\""
+	! grep -q -- "$1" "$WORK/stdout" || fail "stdout contains \"$1\""
+}
 want_mode() {
 	got=$(stat -c '%a %u:%g %F' "$1" 2>/dev/null || echo missing)
 	[ "$got" = "$2" ] || fail "$1: $got, want $2"
@@ -285,6 +322,70 @@ case_deb_postinst_upgrade_restarts_if_running() {
 	run deb/postinst configure 0.3.0
 	want_status 0
 	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+deb-systemd-invoke try-restart sentineld.service"
+}
+
+# B-050, D6: a configuration the new version refuses (validate exit 1) keeps
+# the running sentineld, the old version; the package still installs.
+case_deb_postinst_upgrade_refused_config_keeps_old_process() {
+	systemd_running
+	fails sentineld 1
+	prints sentineld -validate "error: a finding of the check"
+	run deb/postinst configure 0.3.0
+	want_status 0
+	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml"
+	want_stderr_only "was not restarted"
+	want_stderr_only "error: a finding of the check"
+	want_output "then run 'systemctl restart sentineld'"
+	want_timeout
+}
+
+# Review 3e-4 R2: the check never sees the package manager's environment,
+# whose values could refuse what the service's own would accept.
+case_deb_postinst_check_ignores_package_manager_environment() {
+	systemd_running
+	export SENTINEL_TEST_LEAK=1
+	run deb/postinst configure 0.3.0
+	unset SENTINEL_TEST_LEAK
+	want_status 0
+	if grep -q "^sentineld saw" "$WORK/calls"; then fail "sentineld -validate inherited the environment"; fi
+}
+
+# Undecided (3: a variable the package manager lacks), a timeout (124) or
+# any other failure of the check restart as before.
+case_deb_postinst_upgrade_undecided_check_restarts() {
+	systemd_running
+	for rc in 3 124 2; do
+		fails sentineld "$rc"
+		run deb/postinst configure 0.3.0
+		want_status 0
+	done
+	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+deb-systemd-invoke try-restart sentineld.service
+systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+deb-systemd-invoke try-restart sentineld.service
+systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+deb-systemd-invoke try-restart sentineld.service"
+}
+
+# A stopped service has no old process to keep: no check, as before.
+case_deb_postinst_upgrade_stopped_skips_check() {
+	systemd_running
+	fails systemctl 3 is-active
+	run deb/postinst configure 0.3.0
+	want_status 0
+	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
 deb-systemd-invoke try-restart sentineld.service"
 }
 
@@ -301,6 +402,8 @@ case_deb_postinst_upgrade_without_invoke_helper() {
 	run deb/postinst configure 0.3.0
 	want_status 0
 	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
 systemctl try-restart sentineld.service"
 }
 
@@ -444,8 +547,60 @@ case_rpm_post_upgrade_restarts_if_running() {
 		want_status 0
 	done
 	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
 systemctl try-restart sentineld.service
 systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+systemctl try-restart sentineld.service"
+}
+
+case_rpm_post_upgrade_refused_config_keeps_old_process() {
+	systemd_running
+	fails sentineld 1
+	prints sentineld -validate "error: a finding of the check"
+	run rpm/post 2
+	want_status 0
+	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml"
+	want_stderr_only "was not restarted"
+	want_stderr_only "error: a finding of the check"
+	want_output "then run 'systemctl restart sentineld'"
+	want_timeout
+}
+
+case_rpm_post_upgrade_undecided_check_restarts() {
+	systemd_running
+	for rc in 3 124 2; do
+		: >"$WORK/calls"
+		fails sentineld "$rc"
+		run rpm/post 2
+		want_status 0
+		want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+systemctl try-restart sentineld.service"
+	done
+}
+
+case_rpm_post_check_ignores_package_manager_environment() {
+	systemd_running
+	export SENTINEL_TEST_LEAK=1
+	run rpm/post 2
+	unset SENTINEL_TEST_LEAK
+	want_status 0
+	if grep -q "^sentineld saw" "$WORK/calls"; then fail "sentineld -validate inherited the environment"; fi
+}
+
+case_rpm_post_upgrade_stopped_skips_check() {
+	systemd_running
+	fails systemctl 3 is-active
+	run rpm/post 2
+	want_status 0
+	want_calls "systemctl daemon-reload
+systemctl is-active --quiet sentineld.service
 systemctl try-restart sentineld.service"
 }
 
@@ -546,7 +701,50 @@ in_runlevel() {
 case_apk_post_upgrade_restarts_if_started() {
 	run apk/post-upgrade 0.3.1-r1 0.3.0-r1
 	want_status 0
-	want_calls "rc-service --ifstarted sentineld restart"
+	want_calls "rc-service sentineld status
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+rc-service --ifstarted sentineld restart"
+}
+
+case_apk_post_upgrade_refused_config_keeps_old_process() {
+	fails sentineld 1
+	prints sentineld -validate "error: a finding of the check"
+	run apk/post-upgrade 0.3.1-r1 0.3.0-r1
+	want_status 0
+	want_calls "rc-service sentineld status
+sentineld -validate -config /etc/sentinel/sentinel.yaml"
+	want_stderr_only "was not restarted"
+	want_stderr_only "error: a finding of the check"
+	want_output "then run 'rc-service sentineld restart'"
+	want_timeout
+}
+
+case_apk_post_upgrade_undecided_check_restarts() {
+	for rc in 3 124 2; do
+		: >"$WORK/calls"
+		fails sentineld "$rc"
+		run apk/post-upgrade 0.3.1-r1 0.3.0-r1
+		want_status 0
+		want_calls "rc-service sentineld status
+sentineld -validate -config /etc/sentinel/sentinel.yaml
+rc-service --ifstarted sentineld restart"
+	done
+}
+
+case_apk_post_upgrade_check_ignores_package_manager_environment() {
+	export SENTINEL_TEST_LEAK=1
+	run apk/post-upgrade 0.3.1-r1 0.3.0-r1
+	unset SENTINEL_TEST_LEAK
+	want_status 0
+	if grep -q "^sentineld saw" "$WORK/calls"; then fail "sentineld -validate inherited the environment"; fi
+}
+
+case_apk_post_upgrade_stopped_skips_check() {
+	fails rc-service 3 sentineld
+	run apk/post-upgrade 0.3.1-r1 0.3.0-r1
+	want_status 0
+	want_calls "rc-service sentineld status
+rc-service --ifstarted sentineld restart"
 }
 
 case_apk_post_upgrade_failed_restart_is_reported() {

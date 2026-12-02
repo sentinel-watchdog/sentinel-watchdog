@@ -43,12 +43,7 @@ func (r *Route) UnmarshalYAML(n *yaml.Node) error {
 		*r = Route{Channels: channels}
 		return nil
 	case yaml.MappingNode:
-		var problems []string
-		for i := 0; i+1 < len(n.Content); i += 2 {
-			if key := n.Content[i]; key.Value != "channels" && key.Value != "events" {
-				problems = append(problems, fmt.Sprintf("line %d: unknown field %q in a route (valid fields: channels, events)", key.Line, key.Value))
-			}
-		}
+		problems := routeKeyProblems(n)
 		type plain Route // without UnmarshalYAML, to avoid recursion
 		var p plain
 		err := n.Decode(&p)
@@ -66,6 +61,17 @@ func (r *Route) UnmarshalYAML(n *yaml.Node) error {
 		return nil
 	}
 	return scalarError(n, "a route is a list of channel names or {channels: [...], events: [...]}")
+}
+
+// routeKeyProblems reports the unknown keys of route mapping n.
+func routeKeyProblems(n *yaml.Node) []string {
+	var problems []string
+	for i := 0; i+1 < len(n.Content); i += 2 {
+		if key := n.Content[i]; key.Value != "channels" && key.Value != "events" {
+			problems = append(problems, fmt.Sprintf("line %d: unknown field %q in a route (valid fields: channels, events)", key.Line, key.Value))
+		}
+	}
+	return problems
 }
 
 // Matches reports whether the route applies to events of type t.

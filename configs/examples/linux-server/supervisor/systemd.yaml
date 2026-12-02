@@ -1,0 +1,12 @@
+# Systemd units the supervisor observes (docs/supervisor.md). With
+# modules.supervisor.systemd_restart false, a failed unit is reported, not
+# restarted.
+version: 1
+services:
+  - name: journald
+    unit: systemd-journald.service
+  # Uncomment the units this host runs; the names differ by distribution.
+  # - name: ssh
+  #   unit: ssh.service        # Debian, Ubuntu; sshd.service on RHEL, Rocky
+  # - name: cron
+  #   unit: cron.service       # Debian, Ubuntu; crond.service on RHEL, Rocky

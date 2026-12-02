@@ -3,12 +3,12 @@
 [![CI](https://github.com/sentinel-watchdog/sentinel-watchdog/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sentinel-watchdog/sentinel-watchdog/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/sentinel-watchdog/sentinel-watchdog/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/sentinel-watchdog/sentinel-watchdog/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sentinel-watchdog/sentinel-watchdog/badge)](https://scorecard.dev/viewer/?uri=github.com/sentinel-watchdog/sentinel-watchdog)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/LICENSE)
 
-<img src="assets/branding/sentinel-watchdog.png" alt="Sentinel Watchdog: watchdog head inside a shield" width="240">
+<img src="https://raw.githubusercontent.com/sentinel-watchdog/sentinel-watchdog/main/assets/branding/sentinel-watchdog.png" alt="Sentinel Watchdog: watchdog head inside a shield" width="240">
 
-Logo and usage notes: [branding](docs/branding.md).
-Project responsibilities: [agent, dashboard, design and website](docs/project-layout.md).
+Logo and usage notes: [branding](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/branding.md).
+Project responsibilities: [agent, dashboard, design and website](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/project-layout.md).
 
 **Sentinel Watchdog** ("Sentinel" for short) is a Linux agent for
 service supervision and host network security, written in Go. One tool for
@@ -43,11 +43,11 @@ container runtime.
 > checksums; v0.1.0, v0.2.0 and v0.3.0 are tags without files.
 > [Install](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/install.md)
 > explains how to verify and install them. The status of each phase is in
-> [PLAN.md §7](PLAN.md#7-phases); the documentation is in
-> [docs/](docs/README.md). The architecture
-> ([ADR-0015](docs/adr/0015-modules-and-configuration-layout.md)) defines
+> [PLAN.md §7](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/PLAN.md#7-phases); the documentation is in
+> [docs/](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/README.md). The architecture
+> ([ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md)) defines
 > the Supervisor, Firewall, Remote sequence; future modules require
-> [product discovery](docs/future-modules.md) first.
+> [product discovery](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/future-modules.md) first.
 
 ## Roadmap
 
@@ -67,10 +67,10 @@ minor releases; a major release only for breaking changes (D-065).
 
 A modular monolith: one daemon, a core, shared platform adapters and
 modules that never import each other, wired by the daemon through small
-interfaces. Details: [docs/architecture.md](docs/architecture.md) ·
-decisions: [docs/decisions.md](docs/decisions.md) and
-[docs/adr/](docs/adr/README.md) · threat model:
-[docs/threat-model.md](docs/threat-model.md).
+interfaces. Details: [docs/architecture.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/architecture.md) ·
+decisions: [docs/decisions.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/decisions.md) and
+[docs/adr/](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/README.md) · threat model:
+[docs/threat-model.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/threat-model.md).
 
 ### Observation vs enforcement
 
@@ -129,7 +129,7 @@ services:
 ```
 
 The supervisor also runs process services and cron jobs and observes
-systemd units ([docs/supervisor.md](docs/supervisor.md); examples in
+systemd units ([docs/supervisor.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/supervisor.md); examples in
 `configs/supervisor/`).
 
 Rules: only the central file configures the core and arms enforcing
@@ -137,7 +137,7 @@ modules; a disabled module's directory is not read; unknown keys are
 errors; secrets come only from environment variables; commands run without
 a shell unless `script:` is used explicitly; planned features are rejected
 with a clear message instead of being ignored. Full rules:
-[ADR-0015](docs/adr/0015-modules-and-configuration-layout.md).
+[ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md).
 
 ## Requirements
 
@@ -157,8 +157,8 @@ task --list      # every task
 
 Unit tests need neither systemd nor root; integration tests run as root
 on a matrix of virtual machines (`task test-vm`). Every task, CI and
-repository security: [docs/development.md](docs/development.md);
-contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
+repository security: [docs/development.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/development.md);
+contributing: [CONTRIBUTING.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/CONTRIBUTING.md).
 
 ## Security (design)
 
@@ -174,8 +174,8 @@ contributing: [CONTRIBUTING.md](CONTRIBUTING.md).
 - Configuration files must be owned by root or the daemon user and not
   writable by group or others.
 
-Report vulnerabilities privately: [SECURITY.md](SECURITY.md).
+Report vulnerabilities privately: [SECURITY.md](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/SECURITY.md).
 
 ## License
 
-[Apache License 2.0](LICENSE).
+[Apache License 2.0](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/LICENSE).

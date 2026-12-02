@@ -221,13 +221,19 @@ func resolveAlias(n *yaml.Node) *yaml.Node {
 	return n
 }
 
-// checkVersion verifies the mandatory `version: 1` of a file's root mapping.
-func checkVersion(root *yaml.Node) error {
+// checkVersion verifies the mandatory `version: 1` of a file's root
+// mapping. A plain version left unexpanded (an unset variable, B-050) is
+// not judged: its problem is already reported, and its value could make it
+// valid. A quoted one stays a string whatever it holds.
+func checkVersion(root *yaml.Node, unresolved map[*yaml.Node]bool) error {
 	v, ok := lookupKey(root, "version")
 	if !ok {
 		return fmt.Errorf("version is required (version: %d)", SchemaVersion)
 	}
 	v = resolveAlias(v)
+	if unresolved[v] && v.Style == 0 {
+		return nil
+	}
 	var n int
 	if v.Kind != yaml.ScalarNode || v.ShortTag() != "!!int" || v.Decode(&n) != nil {
 		return fmt.Errorf("line %d: version must be the integer %d", v.Line, SchemaVersion)
@@ -241,6 +247,11 @@ func checkVersion(root *yaml.Node) error {
 // parseDocument turns the bytes of one file into its root mapping, with
 // ${VARIABLE} references expanded, and returns the expanded values. The
 // file must hold exactly one YAML document whose top level is a mapping.
+//
+// When the only problems are unset variables, it returns the root, the
+// expanded values and an *unsetVariablesError: its keys and the scalars
+// without those references can still be checked; the values that hold
+// them stay unexpanded (B-050). On any other error the root is nil.
 func parseDocument(data []byte, lookup LookupEnv) (*yaml.Node, []string, error) {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	var doc yaml.Node
@@ -263,6 +274,9 @@ func parseDocument(data []byte, lookup LookupEnv) (*yaml.Node, []string, error) 
 	}
 	secrets, err := expandNode(root, lookup)
 	if err != nil {
+		if errors.As(err, new(*unsetVariablesError)) {
+			return root, secrets, err
+		}
 		return nil, nil, err
 	}
 	return root, secrets, nil

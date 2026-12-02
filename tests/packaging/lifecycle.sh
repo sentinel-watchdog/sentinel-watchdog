@@ -195,6 +195,9 @@ started() { # active and answering on its socket
 start_ready() {
 	timeout 30 sh -c "$(svc_cmd start)" && sentinelctl status
 }
+# exe_replaced <pid>: the process runs a binary the package manager has
+# since replaced (the previous version, still running after an upgrade).
+exe_replaced() { readlink "/proc/$1/exe" | grep -q ' (deleted)$'; }
 config_digest() { sentinelctl status | sed -n 's/^configuration: //p'; }
 # By command line: busybox pgrep -x does not match it under supervise-daemon.
 daemon_pid() { pgrep -f '^/usr/bin/sentineld ' || true; }
@@ -295,6 +298,10 @@ sequence_stopped() {
 	check "state dir 0750 root" test "$(stat -c '%a %u' "$STATE")" = "750 0"
 	check "group sentinel created" grep -q '^sentinel:' /etc/group
 	check "installed config is valid" sentineld -validate -config "$CONFIG"
+	# The profile linux-server (D10) as root on a real host: valid, no warning.
+	sentineld -validate -config /usr/share/doc/sentinel-watchdog/examples/linux-server/sentinel.yaml >"$TMP/out" 2>&1
+	check "profile linux-server is valid" grep -qx "configuration is valid" "$TMP/out"
+	refute "profile linux-server has no warning" grep -q "^warning:" "$TMP/out"
 	[ "$init" = openrc ] || check "unit verifies" systemd-analyze verify sentineld.service
 	step="A upgrade stopped"
 	check "upgrade to next" install_pkg "$NEXT"
@@ -366,32 +373,79 @@ sequence_running() {
 }
 
 # C: a configuration the new version rejects: the package upgrade still
-# succeeds and says so; the service is down until the configuration is fixed
-# (Q-D6b).
+# succeeds and says so, and the running sentineld, the previous version, is
+# not restarted (D6, B-050); a start refuses that configuration; once fixed,
+# a restart runs the new version.
 sequence_bad_config() {
 	clean_host
 	step="C bad config"
 	check "install base" install_pkg "$BASE"
 	check "start" svc start
 	check "started" started
+	pid=$(daemon_pid)
+	check "sentineld has a pid" test -n "$pid"
 	echo "no_such_key: true" >>"$CONFIG"
 	install_pkg "$NEXT" >"$TMP/out" 2>&1 || fail "upgrade with a bad config failed the package"
-	check "the upgrade says sentineld did not restart" grep -q "did not restart" "$TMP/out"
-	refute "service not running a rejected config" is_active
-	# systemd stops retrying after a few failed starts (start limit) until
-	# told otherwise: the step docs/operations.md gives the administrator.
-	[ "$init" = openrc ] || systemctl reset-failed sentineld.service
-	# Refused by the script itself (exit 1 within its 20 s), not by this
-	# test's timeout (124).
+	check "the upgrade says sentineld was not restarted" grep -q "was not restarted" "$TMP/out"
+	check "and shows the problem" grep -q "no_such_key" "$TMP/out"
+	check "the old sentineld still runs (pid $pid)" test "$(daemon_pid)" = "$pid"
+	check "and runs the previous, replaced binary" exe_replaced "$pid"
+	check "stop" svc stop
+	# Refused by the start script itself (exit 1 within its 20 s), not by
+	# this test's timeout (124).
 	status=0
 	timeout 40 sh -c "$(svc_cmd start)" >/dev/null 2>&1 || status=$?
 	check "start refuses a rejected configuration (exit $status)" sh -c "[ $status -ne 0 ] && [ $status -ne 124 ]"
 	refute "and no supervisor or daemon is left" test -n "$(daemon_pid)"
 	refute "and it is not left looking started" is_active
 	sed -i '/^no_such_key/d' "$CONFIG"
+	# systemd stops retrying after a few failed starts (start limit) until
+	# told otherwise: the step docs/operations.md gives the administrator.
 	[ "$init" = openrc ] || systemctl reset-failed sentineld.service
 	check "starts once fixed" svc restart
 	check "started" started
+	pid=$(daemon_pid)
+	check "as the new binary (pid $pid)" test "$(readlink "/proc/$pid/exe")" = /usr/bin/sentineld
+	check "remove" remove_pkg
+}
+
+# G: a ${VARIABLE} only the service's environment has (systemd
+# EnvironmentFile, OpenRC conf.d): the package manager's check cannot decide,
+# even with another value in its own environment, so an upgrade restarts
+# sentineld as before (D6, B-050).
+sequence_service_secret() {
+	clean_host
+	step="G service secret"
+	check "install base" install_pkg "$BASE"
+	awk '{ print } /^daemon:$/ { print "  log: {level: \"${LIFECYCLE_LOG_LEVEL}\"}" }' "$CONFIG" >"$TMP/config"
+	cat "$TMP/config" >"$CONFIG"
+	# shellcheck disable=SC2016 # the reference itself, not its value
+	check "the variable is in the configuration" grep -qF '${LIFECYCLE_LOG_LEVEL}' "$CONFIG"
+	case $init in
+		systemd)
+			mkdir -p /etc/systemd/system/sentineld.service.d
+			printf '[Service]\nEnvironmentFile=/etc/sentinel/secrets.env\n' >/etc/systemd/system/sentineld.service.d/secrets.conf
+			(umask 077 && echo 'LIFECYCLE_LOG_LEVEL=info' >/etc/sentinel/secrets.env)
+			systemctl daemon-reload
+			;;
+		openrc) (umask 077 && echo 'export LIFECYCLE_LOG_LEVEL=info' >/etc/conf.d/sentineld) ;;
+	esac
+	check "start with the variable from the service's environment" svc start
+	check "started" started
+	pid=$(daemon_pid)
+	check "sentineld has a pid" test -n "$pid"
+	# A value the package manager carries, which sentineld would refuse,
+	# must not decide for the service's own (review 3e-4 R2).
+	export LIFECYCLE_LOG_LEVEL=verbose
+	install_pkg "$NEXT" >"$TMP/out" 2>&1 || fail "upgrade failed the package"
+	unset LIFECYCLE_LOG_LEVEL
+	check "the check names the unset variable" grep -q '"LIFECYCLE_LOG_LEVEL" is not set' "$TMP/out"
+	refute "and does not keep the old process" grep -q "was not restarted" "$TMP/out"
+	check "started again" started
+	check "sentineld restarted (pid $pid)" test "$(daemon_pid)" != "$pid"
+	check "stop" svc stop
+	rm -rf /etc/systemd/system/sentineld.service.d /etc/conf.d/sentineld
+	[ "$init" = openrc ] || systemctl daemon-reload
 	check "remove" remove_pkg
 }
 
@@ -487,6 +541,7 @@ sequence_versions
 sequence_stopped
 sequence_running
 sequence_bad_config
+sequence_service_secret
 sequence_preexisting
 sequence_purge
 sequence_custom_socket

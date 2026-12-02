@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -116,6 +117,11 @@ type document struct {
 	file    string     // path used in problems
 	root    *yaml.Node // root mapping, with ${VARIABLE} references expanded
 	secrets []string   // values substituted from the environment
+	// unset is set on a document that failed only on unset variables:
+	// root holds it with those values unexpanded, for the checks that do
+	// not depend on values (B-050); unresolved are those scalars.
+	unset      bool
+	unresolved map[*yaml.Node]bool
 }
 
 // section returns the document as a Section without the given top-level
@@ -151,6 +157,9 @@ func (l *loader) loadCentral(root *os.Root, cfg *Config) (map[string]ModuleConfi
 	}
 	doc, ok := l.readDocument(root, filepath.Base(main), main)
 	if !ok {
+		if doc.unset {
+			l.checkCentralKeys(doc)
+		}
 		return nil, false
 	}
 	cfg.Files = append(cfg.Files, main)
@@ -246,7 +255,9 @@ func (l *loader) openConfigDir() (*os.Root, bool) {
 
 // readDocument reads and parses one file of root after checking its
 // ownership, size and version. display is the path used in problems. It
-// reports problems itself and returns ok false on failure.
+// reports problems itself and returns ok false on failure. A document that
+// failed only on unset variables is returned all the same, with unset set,
+// for the checks that do not depend on values (B-050).
 func (l *loader) readDocument(root *os.Root, name, display string) (document, bool) {
 	// Every read is limited by what remains of the total, and the bytes
 	// actually read are charged, failed reads included.
@@ -287,9 +298,17 @@ func (l *loader) readDocument(root *os.Root, name, display string) (document, bo
 		}
 		return v, ok
 	})
+	var unset *unsetVariablesError
 	if err != nil {
-		l.errs = append(l.errs, problemsFromYAML(display, err)...)
-		return document{}, false
+		ps := problemsFromYAML(display, err)
+		if !errors.As(err, &unset) {
+			l.errs = append(l.errs, ps...)
+			return document{}, false
+		}
+		for i := range ps {
+			ps[i].unsetVariable = true
+		}
+		l.errs = append(l.errs, ps...)
 	}
 	// Only the name is printed: the value is the secret (D-099).
 	slices.Sort(short)
@@ -297,11 +316,55 @@ func (l *loader) readDocument(root *os.Root, name, display string) (document, bo
 		l.warnf(display, "${"+name+"}", "this value is shorter than %d bytes: if it is a secret, it is too short to be masked in logs", redact.MinSecretLen)
 	}
 	l.secrets = append(l.secrets, secrets...)
-	if err := checkVersion(node); err != nil {
-		l.errorf(display, "version", "%s", err)
-		return document{}, false
+	var unresolved map[*yaml.Node]bool
+	if unset != nil {
+		unresolved = unset.unresolved
 	}
-	return document{file: display, root: node, secrets: secrets}, true
+	versionErr := checkVersion(node, unresolved)
+	if versionErr != nil {
+		l.errorf(display, "version", "%s", versionErr)
+	}
+	doc := document{file: display, root: node, secrets: secrets, unset: unset != nil, unresolved: unresolved}
+	return doc, unset == nil && versionErr == nil
+}
+
+// checkCentralKeys reports what makes a central file invalid whatever its
+// variables hold, when it failed only on unset ones: unknown keys, route
+// fields and module names (B-050). Values are not checked: some are
+// unexpanded.
+func (l *loader) checkCentralKeys(doc document) {
+	main := l.opts.MainFile
+	body := doc.section("version").node
+	if err := checkKnownFields(body, reflect.TypeFor[centralDoc]()); err != nil {
+		l.errs = append(l.errs, problemsFromYAML(main, err)...)
+	}
+	if n, ok := lookupKey(body, "notifications"); ok {
+		if core, ok := lookupKey(resolveAlias(n), "core"); ok && resolveAlias(core).Kind == yaml.MappingNode {
+			for _, p := range routeKeyProblems(resolveAlias(core)) {
+				l.errorf(main, "", "%s", p)
+			}
+		}
+	}
+	if n, ok := lookupKey(body, "modules"); ok && resolveAlias(n).Kind == yaml.MappingNode {
+		content := resolveAlias(n).Content
+		for i := 0; i+1 < len(content); i += 2 {
+			// A key written as an alias names what it points to, as when
+			// the block is decoded; an unexpanded one is undecided.
+			if key := resolveAlias(content[i]); !doc.unresolved[key] {
+				l.knownModule(key.Value, content[i].Line)
+			}
+		}
+	}
+}
+
+// knownModule returns the availability of module name, named on line of
+// the central file, and reports a module this release does not know.
+func (l *loader) knownModule(name string, line int) (ModuleAvailability, bool) {
+	availability, known := l.opts.Modules[name]
+	if !known {
+		l.errorf(l.opts.MainFile, "modules."+name, "%s", atLine(line, fmt.Sprintf("unknown module %q (known modules: %s)", name, knownModules(l.opts.Modules))))
+	}
+	return availability, known
 }
 
 // module interprets one entry under `modules` (rules 1, 2 and 5), whose
@@ -310,9 +373,8 @@ func (l *loader) readDocument(root *os.Root, name, display string) (document, bo
 func (l *loader) module(name string, line int, node *yaml.Node, secrets []string) (ModuleConfig, bool) {
 	main := l.opts.MainFile
 	path := "modules." + name
-	availability, known := l.opts.Modules[name]
+	availability, known := l.knownModule(name, line)
 	if !known {
-		l.errorf(main, path, "%s", atLine(line, fmt.Sprintf("unknown module %q (known modules: %s)", name, knownModules(l.opts.Modules))))
 		return ModuleConfig{}, false
 	}
 

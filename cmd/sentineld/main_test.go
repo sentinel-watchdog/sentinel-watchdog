@@ -116,6 +116,12 @@ func TestValidate(t *testing.T) {
 		{"two problems", "notifications:\n  core: [missing]\nmodules:\n  firewall: {enabled: true}\n", exitFailure,
 			[]string{"error: ", "notifications.core: line 7: channel 1 of the route", "firewall"}},
 		{"planned module", "modules:\n  remote: {enabled: true}\n", exitFailure, []string{"remote"}},
+		// B-050: a variable the environment lacks leaves it undecided; any
+		// other problem refuses the configuration.
+		{"only an unset variable", unsetChannel, exitUndecided,
+			[]string{`error: `, `"SENTINEL_TEST_UNSET_URL" is not set`}},
+		{"unset variable and an unknown key", unsetChannel + "no_such_key: true\n", exitFailure,
+			[]string{`unknown field "no_such_key"`}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -135,6 +141,26 @@ func TestValidate(t *testing.T) {
 		})
 	}
 }
+
+// unsetChannel is a channel whose URL names a variable no test sets.
+const unsetChannel = "notifications:\n  channels:\n    - {name: w, type: webhook, url: \"${SENTINEL_TEST_UNSET_URL}\"}\n"
+
+// A result that cannot be written is never a refusal (exit 1): a package
+// hook would keep the old version running for a reason nobody saw (B-050).
+func TestValidateUnwritableResult(t *testing.T) {
+	for _, extra := range []string{"", "modules:\n  firewall: {enabled: true}\n"} {
+		path, _ := writeConfig(t, extra)
+		var stderr strings.Builder
+		if code := run([]string{"-validate", "-config", path}, failWriter{}, &stderr); code != exitUndecided {
+			t.Errorf("%q: exit %d, want %d; stderr:\n%s", extra, code, exitUndecided, stderr.String())
+		}
+	}
+}
+
+// failWriter fails every write, as a closed pipe does.
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
 func TestInvalidConfigurationRefusesToStart(t *testing.T) {
 	path, stateDir := writeConfig(t, "modules:\n  firewall: {enabled: true}\n")

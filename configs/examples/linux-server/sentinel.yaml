@@ -1,0 +1,26 @@
+# Sentinel Watchdog: example profile "linux-server" (D10).
+#
+# A starting point for a systemd host (Debian, Ubuntu, RHEL, Rocky): copy
+# this directory to /etc/sentinel (root, files 0640 or 0600), then check it:
+#   sentineld -validate -config /etc/sentinel/sentinel.yaml
+# It enables the supervisor: it observes systemd-journald and an HTTP
+# endpoint on this host, and runs one harmless job as user nobody. It
+# restarts nothing: systemd_restart stays false, and no process service is
+# defined. No secrets, no ${VARIABLE} references.
+#
+# Every key: /usr/share/doc/sentinel-watchdog/examples/sentinel.yaml and
+# https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/configuration.md
+version: 1
+
+daemon:
+  # Members of the group "sentinel" (created by the package) may read the
+  # status through sentinelctl; restarts and reloads stay root only.
+  socket_group: sentinel
+
+modules:
+  supervisor:
+    enabled: true
+    # Lets the supervisor run the job in supervisor/jobs.yaml (as nobody).
+    processes: true
+    # false: systemd units are only observed, never restarted.
+    systemd_restart: false

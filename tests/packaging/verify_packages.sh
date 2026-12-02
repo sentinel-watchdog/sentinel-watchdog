@@ -40,7 +40,13 @@ readonly COMMON="drwxr-x--- root:root /etc/sentinel/
 -rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/supervisor/http.yaml
 -rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/supervisor/jobs.yaml
 -rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/supervisor/process.yaml
--rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/supervisor/systemd.yaml"
+-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/supervisor/systemd.yaml
+-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/linux-server/sentinel.yaml
+-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/http.yaml
+-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/jobs.yaml
+-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/systemd.yaml
+-rw-r--r-- root:root /usr/share/man/man8/sentinelctl.8.gz
+-rw-r--r-- root:root /usr/share/man/man8/sentineld.8.gz"
 readonly SYSTEMD_UNIT="-rw-r--r-- root:root /usr/lib/systemd/system/sentineld.service"
 readonly DEB_ONLY="-rw-r--r-- root:root /usr/share/doc/sentinel-watchdog/copyright
 -rw-r--r-- root:root /usr/share/lintian/overrides/sentinel-watchdog
@@ -51,7 +57,7 @@ readonly APK_ONLY="-rwxr-xr-x root:root /etc/init.d/sentineld
 -rw-r--r-- root:root /usr/share/licenses/sentinel-watchdog/LICENSE"
 
 # Directories the packages may list without owning anything we check.
-readonly SHARED_DIRS='^d[^ ]* root:root /(etc|etc/init\.d|usr|usr/bin|usr/lib|usr/lib/systemd|usr/lib/systemd/system|usr/share|usr/share/doc|usr/share/doc/sentinel-watchdog|usr/share/doc/sentinel-watchdog/examples|usr/share/doc/sentinel-watchdog/examples/supervisor|usr/share/licenses|usr/share/licenses/sentinel-watchdog|usr/share/lintian|usr/share/lintian/overrides)/$'
+readonly SHARED_DIRS='^d[^ ]* root:root /(etc|etc/init\.d|usr|usr/bin|usr/lib|usr/lib/systemd|usr/lib/systemd/system|usr/share|usr/share/doc|usr/share/doc/sentinel-watchdog|usr/share/doc/sentinel-watchdog/examples|usr/share/doc/sentinel-watchdog/examples/supervisor|usr/share/doc/sentinel-watchdog/examples/linux-server|usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor|usr/share/man|usr/share/man/man8|usr/share/licenses|usr/share/licenses/sentinel-watchdog|usr/share/lintian|usr/share/lintian/overrides)/$'
 
 # compare_list <name> <expected> <actual file>
 compare_list() {
@@ -77,6 +83,16 @@ check_fs() {
 			|| fail "$name: $bin is $(file -b "$root/usr/bin/$bin")"
 	done
 	same_file "$name" "$REPO/packaging/sentinel.yaml" "$root/etc/sentinel/sentinel.yaml"
+	local page profile
+	for page in sentineld sentinelctl; do # B-051: the pages, compressed without name or time
+		gzip -t "$root/usr/share/man/man8/$page.8.gz" || fail "$name: $page.8.gz is not gzip"
+		gzip -dc "$root/usr/share/man/man8/$page.8.gz" | cmp -s "$REPO/packaging/man/$page.8" - \
+			|| fail "$name: $page.8.gz is not packaging/man/$page.8"
+	done
+	for profile in sentinel.yaml supervisor/http.yaml supervisor/jobs.yaml supervisor/systemd.yaml; do
+		same_file "$name" "$REPO/configs/examples/linux-server/$profile" \
+			"$root/usr/share/doc/sentinel-watchdog/examples/linux-server/$profile"
+	done
 	case $init in
 		systemd) same_file "$name" "$REPO/deploy/systemd/sentineld.service" "$root/usr/lib/systemd/system/sentineld.service" ;;
 		openrc) same_file "$name" "$REPO/deploy/openrc/sentineld" "$root/etc/init.d/sentineld" ;;

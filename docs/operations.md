@@ -43,12 +43,31 @@ host may not have. A group that does not exist, or an undefined
 variable, stops sentineld at start. Static builds resolve group names from
 `/etc/group` only, not LDAP or SSSD: give such a group by its numeric id.
 
+For a ready starting point on a systemd host, use the `linux-server`
+profile (`examples/linux-server/` in the archive,
+`/usr/share/doc/sentinel-watchdog/examples/linux-server/` in the
+packages). It sets `socket_group: sentinel`, enables `supervisor` with
+`processes: true` and `systemd_restart: false`, observes
+`systemd-journald.service` and `http://127.0.0.1/`, and runs one hourly
+`df -P /` job as `nobody`, with no secrets. The HTTP check fails until a
+server answers on `http://127.0.0.1/`: change the URL. Copy the profile
+to `/etc/sentinel/` (owned by root, files `0640` or `0600`), validate
+it, and restart `sentineld`.
+
 Check before starting or reloading; neither command changes anything:
 
 ```sh
 sentineld -validate -config /etc/sentinel/sentinel.yaml
 sentinelctl validate -all     # also reads the directories of disabled modules
 ```
+
+Exit `0` means valid, `1` refused, `2` usage, and `3` undecided (only
+unset `${VARIABLE}` references, or the result could not be written): a
+validation run outside the service's environment may lack its secret
+variables. With exit `3`, sentineld still checked the version, unknown
+keys, the route fields of `notifications.core` and the module names of
+the central file; module files were not validated. A package upgrade
+restarts a running sentineld unless the check exits `1`.
 
 ## Run under systemd
 
@@ -160,8 +179,9 @@ stop, and every later start fails with `bind: Address in use`.
 | Exit | `sentineld` | `sentinelctl` |
 |---|---|---|
 | 0 | clean stop, or `-validate` found the configuration valid | success |
-| 1 | invalid configuration, failed start of the core, or unclean stop (a module failed or was abandoned at start or stop, or deliveries were abandoned) | invalid configuration, daemon unreachable, request refused or failed |
+| 1 | invalid configuration (with `-validate`: refused), failed start of the core, or unclean stop (a module failed or was abandoned at start or stop, or deliveries were abandoned) | invalid configuration (with `validate`: refused), daemon unreachable, request refused or failed |
 | 2 | usage | usage |
+| 3 | `-validate` only: undecided (only unset `${VARIABLE}` references, or the result could not be written) | `validate` only: undecided (only unset `${VARIABLE}` references, or the result could not be written) |
 
 ## Reload
 
