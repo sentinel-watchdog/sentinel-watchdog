@@ -1,13 +1,40 @@
 #!/bin/sh
 # sentinel-watchdog deb postinst (D-102). Never enables or starts sentineld:
-# the administrator opts in. On an upgrade, restarts it only if it runs.
+# the administrator opts in. On an upgrade, restarts it only if it runs and
+# the new version does not refuse its configuration (B-050).
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
-# try_restart restarts a running sentineld; deb-systemd-invoke honours
-# policy-rc.d. A failed restart leaves the package installed and says why.
+# refused: the new sentineld definitely refuses the configuration
+# (-validate exit 1); its findings go to stderr. Anything else leaves the
+# restart as before (D6, B-050): undecided (3, a ${VARIABLE} that only the
+# service's environment holds), a timeout (124) or a failed check. The
+# check runs with an empty environment, PATH included: a value the package
+# manager happens to carry must not decide for the service's own.
+refused() {
+	rc=0
+	timeout 30 env -i /usr/bin/sentineld -validate -config /etc/sentinel/sentinel.yaml >&2 || rc=$?
+	[ "$rc" -eq 1 ]
+}
+
+# kept_old: the message when refused keeps the running sentineld. The same
+# text in deb/postinst, rpm/post and apk/post-upgrade: change them together.
+kept_old() {
+	echo "sentinel-watchdog: the new sentineld refuses /etc/sentinel/sentinel.yaml" \
+		"(errors above), so the running sentineld, the previous version, was not restarted;" \
+		"fix the file, check it with 'sentineld -validate -config /etc/sentinel/sentinel.yaml'," \
+		"then run '$1'" >&2
+}
+
+# try_restart restarts a running sentineld, unless the new version refuses
+# its configuration; deb-systemd-invoke honours policy-rc.d. A failed
+# restart leaves the package installed and says why.
 try_restart() {
+	if systemctl is-active --quiet sentineld.service && refused; then
+		kept_old "systemctl restart sentineld"
+		return 0
+	fi
 	if command -v deb-systemd-invoke >/dev/null 2>&1; then
 		deb-systemd-invoke try-restart sentineld.service && return 0
 	else

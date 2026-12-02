@@ -47,7 +47,7 @@ turned into tests, AI agents, when a human must review) is in
 | `task reproduce` | Builds the snapshot twice from clean copies of the working tree (different paths, time zones and times) and compares every artifact byte for byte; also in CI |
 | `task test-package-scripts` | The package scripts (`packaging/scripts`) against stubbed system commands, as root in throwaway Debian and Alpine containers (`tests/packaging/scripts_test.sh`), and the package version table (`tests/packaging/version_test.sh`, checked with `apk version` and `dpkg --compare-versions`); `--network none` |
 | `task lint-shell` | ShellCheck and shfmt (both pinned) on the package scripts and the test scripts; part of `task check` |
-| `task lint-docs` | No em or en dash in text files; every relative link and `#anchor` of the Markdown files resolves (`tests/docs/lint.go`); part of `task check` |
+| `task lint-docs` | No em or en dash in text files; every relative link, `#anchor`, and absolute link to `blob/main`, `tree/main`, or `raw.githubusercontent.com/.../main/` in Markdown files resolves against the tree, and `README.md` and `CHANGELOG.md` (shipped in packages) use no relative links except `#anchor` (`tests/docs/lint.go`); part of `task check` |
 | `task package-verify` | After `task snapshot`: each package's files, owners, modes, configuration file, the script bound to each event, architecture, version, build host and time, against the list written in `tests/packaging/verify_packages.sh`; in the image of `tests/packaging/Dockerfile` |
 | `task package-lint` | lintian and rpmlint on the packages; errors fail. Overrides and filters, each with its reason, are in `packaging/debian/lintian-overrides` and `tests/packaging/rpmlint.toml`; the remaining warnings are listed below |
 | `task package-pair`, `SENTINEL_DISPOSABLE_HOST=1 task test-package HOST=… [SSH_CONFIG=…]` | The package lifecycle on a disposable VM (`tests/packaging/lifecycle.sh`): two versions from `package-pair` installed, upgraded running and stopped, removed and purged with the VM's package manager and init system. It deletes `/etc/sentinel` and `/var/lib/sentinel` on the VM and refuses a host that already has them. Never on a shared or production host |
@@ -68,12 +68,15 @@ architecture):
 
 | Tool | Warning | Why it stays |
 |---|---|---|
-| lintian | `no-manual-page [usr/bin/sentineld]`, `[usr/bin/sentinelctl]` | B-051 |
-| rpmlint | `no-manual-page-for-binary sentineld`, `sentinelctl` | B-051 |
 | rpmlint | `invalid-license Apache-2.0` | it wants the old Fedora short name; the SPDX name is correct |
 | rpmlint | `position-independent-executable-suggested` (both binaries) | static binaries (D-023) |
 | rpmlint | `no-documentation` | the documentation is not marked `%doc` (see `tests/packaging/rpmlint.toml`) |
 | rpmlint | `percent-in-%post`, `percent-in-%preun`, `percent-in-%postun`, `dangerous-command-in-%postun rpm` | words in the scripts' comments, which nFPM stores without macro expansion |
+
+Manual pages in `packaging/man/` are compressed with `gzip -n` by
+`task man-pages` (`bin/man/*.8.gz`), and `tests/packaging/rpmlint.toml`
+sets `CompressExtension = 'gz'` so rpmlint expects gzip rather than its
+bz2 default.
 
 `task test-linux` streams the working tree (tracked and untracked files
 that are not ignored) into the container as a tar archive on stdin, with

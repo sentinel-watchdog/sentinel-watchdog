@@ -1,5 +1,9 @@
 # rpmlint filters for task package-lint (D-102). Each filter is a decision,
 # with its reason; anything else rpmlint reports as an error fails the task.
+# Manual pages are gzip, as RHEL and Rocky compress them (B-051); rpmlint's
+# default, bz2, is openSUSE's.
+CompressExtension = 'gz'
+
 Filters = [
     # Static binaries on purpose: one build for glibc and musl hosts (D-023).
     'statically-linked-binary',

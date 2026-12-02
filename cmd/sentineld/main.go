@@ -33,9 +33,10 @@ import (
 
 // Exit codes.
 const (
-	exitOK      = 0
-	exitFailure = 1 // invalid configuration, failed start or unclean stop
-	exitUsage   = 2
+	exitOK        = 0
+	exitFailure   = 1 // invalid configuration, failed start or unclean stop
+	exitUsage     = 2
+	exitUndecided = daemon.ValidationUndecided // validate only (B-050)
 )
 
 // umask keeps every file sentineld creates out of reach of other users,
@@ -89,11 +90,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			return exitFailure
 		}
 		cfg, err := daemon.Validate(reg, *configFile, false)
-		if werr := config.WriteDiagnostics(stdout, cfg, err); werr != nil || err != nil {
-			return exitFailure
-		}
-		fmt.Fprintln(stdout, "configuration is valid")
-		return exitOK
+		return daemon.WriteValidation(stdout, cfg, err)
 	}
 	reg, err := modules(journalSender(stderr, os.Getenv))
 	if err != nil {

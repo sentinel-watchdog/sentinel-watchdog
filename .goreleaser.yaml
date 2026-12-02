@@ -71,6 +71,20 @@ archives:
         dst: examples/supervisor
         strip_parent: true
         info: *file_info
+      # The profile to install as is (D10).
+      - src: configs/examples/linux-server/sentinel.yaml
+        dst: examples/linux-server
+        strip_parent: true
+        info: *file_info
+      - src: configs/examples/linux-server/supervisor/*.yaml
+        dst: examples/linux-server/supervisor
+        strip_parent: true
+        info: *file_info
+      # The manual pages, compressed by `task man-pages` (B-051).
+      - src: bin/man/*.8.gz
+        dst: man
+        strip_parent: true
+        info: *file_info
       # The init files an operator installs by hand (docs/operations.md).
       - src: deploy/systemd/sentineld.service
         dst: deploy/systemd
@@ -159,6 +173,25 @@ nfpms:
         file_info: *pkg_file
       - src: configs/supervisor/jobs.yaml
         dst: /usr/share/doc/sentinel-watchdog/examples/supervisor/jobs.yaml
+        file_info: *pkg_file
+      - src: configs/examples/linux-server/sentinel.yaml
+        dst: /usr/share/doc/sentinel-watchdog/examples/linux-server/sentinel.yaml
+        file_info: *pkg_file
+      - src: configs/examples/linux-server/supervisor/http.yaml
+        dst: /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/http.yaml
+        file_info: *pkg_file
+      - src: configs/examples/linux-server/supervisor/jobs.yaml
+        dst: /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/jobs.yaml
+        file_info: *pkg_file
+      - src: configs/examples/linux-server/supervisor/systemd.yaml
+        dst: /usr/share/doc/sentinel-watchdog/examples/linux-server/supervisor/systemd.yaml
+        file_info: *pkg_file
+      # The manual pages, compressed by `task man-pages` (B-051).
+      - src: bin/man/sentineld.8.gz
+        dst: /usr/share/man/man8/sentineld.8.gz
+        file_info: *pkg_file
+      - src: bin/man/sentinelctl.8.gz
+        dst: /usr/share/man/man8/sentinelctl.8.gz
         file_info: *pkg_file
       - src: packaging/debian/copyright
         dst: /usr/share/doc/sentinel-watchdog/copyright

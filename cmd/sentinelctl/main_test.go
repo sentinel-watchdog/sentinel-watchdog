@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,9 +27,32 @@ func writeConfig(t *testing.T, extra string) string {
 	return path
 }
 
+// Review 3e-4 R4: a closed stdout is a result that could not be written
+// (exit 3), not an end by SIGPIPE.
+func TestValidateToAClosedStdout(t *testing.T) {
+	path := writeConfig(t, "modules:\n  firewall: {enabled: true}\n")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close() // nobody will ever read
+	cmd := exec.Command(os.Args[0], "validate", "-config", path)
+	cmd.Env = append(os.Environ(), helperEnv+"=run")
+	cmd.Stdout = w
+	err = cmd.Run()
+	_ = w.Close()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) || exit.ExitCode() != exitUndecided {
+		t.Errorf("exit: %v, want status %d", err, exitUndecided)
+	}
+}
+
 func TestCommands(t *testing.T) {
 	valid := writeConfig(t, "")
 	invalid := writeConfig(t, "modules:\n  firewall: {enabled: true}\n")
+	// B-050: a variable this environment lacks leaves the result undecided.
+	unset := writeConfig(t, "notifications:\n  channels:\n    - {name: w, type: webhook, url: \"${SENTINEL_TEST_UNSET_URL}\"}\n")
+	unsetAndBad := writeConfig(t, "notifications:\n  channels:\n    - {name: w, type: webhook, url: \"${SENTINEL_TEST_UNSET_URL}\"}\nno_such_key: 1\n")
 	tests := []struct {
 		name   string
 		args   []string
@@ -44,6 +69,8 @@ func TestCommands(t *testing.T) {
 		{"valid", []string{"validate", "-config", valid}, exitOK, "configuration is valid", ""},
 		{"valid, all", []string{"validate", "-all", "-config", valid}, exitOK, "configuration is valid", ""},
 		{"invalid", []string{"validate", "-config", invalid}, exitFailure, "error: ", ""},
+		{"only an unset variable", []string{"validate", "-config", unset}, exitUndecided, "is not set", ""},
+		{"unset variable and an unknown key", []string{"validate", "-config", unsetAndBad}, exitFailure, "no_such_key", ""},
 		{"missing file", []string{"validate", "-config", filepath.Join(t.TempDir(), "none.yaml")}, exitFailure, "error: ", ""},
 		{"bad flag", []string{"validate", "-nope"}, exitUsage, "", "flag provided but not defined"},
 	}

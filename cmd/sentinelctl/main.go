@@ -22,6 +22,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/daemon"
@@ -31,9 +33,10 @@ import (
 
 // Exit codes.
 const (
-	exitOK      = 0
-	exitFailure = 1 // invalid configuration, daemon unreachable, request refused
-	exitUsage   = 2
+	exitOK        = 0
+	exitFailure   = 1 // invalid configuration, daemon unreachable, request refused
+	exitUsage     = 2
+	exitUndecided = daemon.ValidationUndecided // validate only (B-050)
 )
 
 const usage = `usage: sentinelctl <command> [flags]
@@ -120,6 +123,10 @@ var supervisorActions = map[string]api.Command{
 }
 
 func validate(args []string, stdout, stderr io.Writer) int {
+	// A closed stdout is a result that could not be written (exit 3), as
+	// for sentineld -validate: with SIGPIPE notified, the write fails with
+	// EPIPE instead of ending the process (review 3e-4 R4).
+	signal.Notify(make(chan os.Signal, 1), syscall.SIGPIPE)
 	flags := flag.NewFlagSet("sentinelctl validate", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	configFile := flags.String("config", config.DefaultMainFile, "central configuration `file`")
@@ -140,9 +147,5 @@ func validate(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	cfg, err := daemon.Validate(reg, *configFile, *all)
-	if werr := config.WriteDiagnostics(stdout, cfg, err); werr != nil || err != nil {
-		return exitFailure
-	}
-	fmt.Fprintln(stdout, "configuration is valid")
-	return exitOK
+	return daemon.WriteValidation(stdout, cfg, err)
 }

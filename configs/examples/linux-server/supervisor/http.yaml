@@ -1,0 +1,8 @@
+# HTTP endpoints the supervisor checks (docs/supervisor.md). Change the URL
+# to a health endpoint this host serves; until then the check reports a
+# failure and does nothing else.
+version: 1
+services:
+  - name: local-web
+    url: http://127.0.0.1/
+    check_interval: 1m

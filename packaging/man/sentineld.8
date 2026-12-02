@@ -1,0 +1,128 @@
+.\" Manual page of sentineld, written by hand (D8, B-051); a Go test
+.\" (cmd/sentineld/man_test.go) fails when a flag or an exit code has no entry.
+.\" The date in .TH is the last change of the page.
+.TH SENTINELD 8 2026-12-02 "Sentinel Watchdog" "System Administration"
+.SH NAME
+sentineld \- Sentinel Watchdog agent
+.SH SYNOPSIS
+.B sentineld
+.RB [ \-config
+.IR file ]
+.br
+.B sentineld \-validate
+.RB [ \-config
+.IR file ]
+.br
+.B sentineld \-version
+.SH DESCRIPTION
+.B sentineld
+supervises services and jobs on a Linux host: it watches HTTP endpoints,
+processes, systemd units and scheduled jobs, recovers them within a budget,
+and reports through events, notifications, an audit log and
+.BR sentinelctl (8).
+It runs as root, in the foreground, under systemd
+.RI ( sentineld.service ,
+Type=notify) or OpenRC
+.RI ( /etc/init.d/sentineld ).
+It changes nothing on the host until a module is enabled in the central
+configuration file.
+.PP
+At start it reads and validates the whole configuration; any problem stops
+it with every problem listed.
+.SH OPTIONS
+.TP
+.BI \-config " file"
+The central configuration file (default
+.IR /etc/sentinel/sentinel.yaml ).
+Module files are read from directories beside it.
+.TP
+.B \-validate
+Check the configuration and exit, without starting anything or changing
+files.
+It prints one finding per line (error, warning, ignored) and
+.I configuration is valid
+when there is no error.
+It checks the configuration as root would run it, whoever runs it.
+.TP
+.B \-version
+Print the version, commit and build date, and exit.
+.TP
+.B \-h
+Print the usage and exit.
+.SH SIGNALS
+.TP
+.BR SIGTERM ", " SIGINT
+Clean stop within
+.IR daemon.shutdown_timeout ;
+during the start, cancel it.
+A second signal ends the process at once.
+.TP
+.B SIGHUP
+Reload the configuration, as
+.B sentinelctl reload
+does; a burst counts as one, and the result is only logged.
+.SH EXIT STATUS
+.IP 0
+Clean stop, or
+.B \-validate
+found the configuration valid.
+.IP 1
+Invalid configuration, failed start of the core, or unclean stop (a module
+failed or was abandoned at start or stop, or deliveries were abandoned).
+With
+.BR \-validate :
+the configuration is refused.
+.IP 2
+Usage.
+.IP 3
+With
+.B \-validate
+only: undecided.
+The only problems are
+.BI ${ VARIABLE }
+references that are not set in this environment (it may not be the
+service's), or the result could not be written.
+A package upgrade restarts sentineld in this case, and does not when the
+exit status is 1.
+.SH ENVIRONMENT
+.TP
+.BI ${ VARIABLE }
+A reference in a configuration value is replaced by that variable of
+sentineld's environment, for secrets such as webhook tokens.
+Under systemd, set them with a drop-in that names an
+.I EnvironmentFile
+(root, mode 0600); under OpenRC, export them from
+.I /etc/conf.d/sentineld
+(root, mode 0600).
+.TP
+.B NOTIFY_SOCKET
+Set by systemd: sentineld reports readiness and its stop.
+.SH FILES
+.TP
+.I /etc/sentinel/sentinel.yaml
+The central configuration file.
+.TP
+.I /etc/sentinel/supervisor/
+The supervisor's service and job files.
+.TP
+.I /run/sentinel/sentinel.sock
+The control socket
+.RI ( daemon.socket ).
+.TP
+.I /var/lib/sentinel/
+The state directory
+.RI ( daemon.state_dir ):
+state, the lock
+.IR sentineld.lock ,
+and the audit log
+.IR audit.jsonl .
+.TP
+.I /usr/share/doc/sentinel-watchdog/examples/
+Example configurations, among them the profile
+.IR linux-server .
+.SH SEE ALSO
+.BR sentinelctl (8),
+.BR systemctl (1),
+.BR openrc-run (8).
+.PP
+Documentation: https://github.com/sentinel-watchdog/sentinel-watchdog/tree/main/docs

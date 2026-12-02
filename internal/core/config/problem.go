@@ -20,6 +20,10 @@ type Problem struct {
 	File    string `json:"file,omitempty"`
 	Path    string `json:"path,omitempty"`
 	Message string `json:"message"`
+	// unsetVariable marks a ${VARIABLE} that is not set: a problem of the
+	// environment the configuration was checked in, which may not be the
+	// service's (ValidationError.OnlyUnsetVariables).
+	unsetVariable bool
 }
 
 func (p Problem) String() string {
@@ -64,6 +68,22 @@ func (e *ValidationError) Error() string {
 		lines = append(lines, "  - "+p.String())
 	}
 	return strings.Join(lines, "\n")
+}
+
+// OnlyUnsetVariables reports whether e has problems and every one of them
+// is an unset ${VARIABLE}.
+// A package manager's hook runs without the service's secrets: for it such
+// a configuration is undecided, not refused (B-050).
+func (e *ValidationError) OnlyUnsetVariables() bool {
+	if e == nil || len(e.Problems) == 0 {
+		return false
+	}
+	for _, p := range e.Problems {
+		if !p.unsetVariable {
+			return false
+		}
+	}
+	return true
 }
 
 // ProblemsOf turns err into problems: the problems of a *ValidationError,

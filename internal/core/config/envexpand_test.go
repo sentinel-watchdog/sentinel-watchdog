@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"runtime"
 	"strings"
 	"testing"
@@ -72,6 +73,20 @@ func TestExpandNodeChargesBudgetBeforeAllocating(t *testing.T) {
 	}
 	if grew := after.TotalAlloc - before.TotalAlloc; grew > 4*maxExpansionGrowth {
 		t.Errorf("allocated %d MiB before failing", grew>>20)
+	}
+}
+
+// Review 3e-4 T9: a document over its expansion budget is refused, even
+// when its other problem is an unset variable (B-050).
+func TestExpandNodeBudgetIsNotUndecided(t *testing.T) {
+	big := strings.Repeat("x", 1<<20)
+	n := &yaml.Node{Kind: yaml.MappingNode, Content: []*yaml.Node{
+		{Kind: yaml.ScalarNode, Value: "a"}, {Kind: yaml.ScalarNode, Value: "${MISSING}"},
+		{Kind: yaml.ScalarNode, Value: "b"}, {Kind: yaml.ScalarNode, Value: strings.Repeat("${BIG}", 256)},
+	}}
+	_, err := expandNode(n, env(map[string]string{"BIG": big}))
+	if err == nil || errors.As(err, new(*unsetVariablesError)) {
+		t.Errorf("err = %v, want a refusal, not only unset variables", err)
 	}
 }
 

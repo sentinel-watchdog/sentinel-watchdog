@@ -29,7 +29,7 @@ var (
 	// A destination ends at a space (a title follows) or the parenthesis.
 	inlineLink = regexp.MustCompile(`\]\(<?([^)\s>]+)`)
 	refLink    = regexp.MustCompile(`^ {0,3}\[[^\]]+\]:\s+<?([^\s>]+)`)
-	htmlLink   = regexp.MustCompile(`(?:href|src)="([^"]+)"`)
+	htmlLink   = regexp.MustCompile(`(?:^|\s)(?:href|src)\s*=\s*(?:"([^"]+)"|'([^']+)')`)
 	htmlAnchor = regexp.MustCompile(`(?:id|name)="([^"]+)"`)
 	heading    = regexp.MustCompile(`^ {0,3}#{1,6}\s+(.+?)(?:\s+#+)?\s*$`)
 	headLink   = regexp.MustCompile(`!?\[([^\]]*)\]\([^)]*\)`)
@@ -123,10 +123,33 @@ func (t *tree) read(name string) error {
 	return nil
 }
 
+// repoPrefixes start the absolute links to a file of the repository on
+// main: the rest is checked as a path from the root.
+var repoPrefixes = []string{
+	"https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/",
+	"https://github.com/sentinel-watchdog/sentinel-watchdog/tree/main/",
+	"https://raw.githubusercontent.com/sentinel-watchdog/sentinel-watchdog/main/",
+}
+
+// shipped are the pages the packages and archives install without the rest
+// of the repository (B-055): a relative link there leads nowhere.
+var shipped = map[string]bool{"README.md": true, "CHANGELOG.md": true}
+
 // check says what is wrong with a link of the page name, or "".
 func (t *tree) check(name, target string) string {
-	if scheme.MatchString(target) {
+	repo := false
+	for _, prefix := range repoPrefixes {
+		if rest, ok := strings.CutPrefix(target, prefix); ok {
+			target, repo = "/"+rest, true
+			break
+		}
+	}
+	switch {
+	case repo:
+	case scheme.MatchString(target):
 		return ""
+	case shipped[name] && !strings.HasPrefix(target, "#"):
+		return "relative, in a page the packages ship: link to " + repoPrefixes[0] + "..."
 	}
 	file, anchor, _ := strings.Cut(target, "#")
 	file, err := url.PathUnescape(file)
@@ -188,7 +211,11 @@ func parse(text string) page {
 		}
 		for _, re := range []*regexp.Regexp{inlineLink, refLink, htmlLink} {
 			for _, m := range re.FindAllStringSubmatch(line, -1) {
-				p.links = append(p.links, link{i + 1, m[1]})
+				target := m[1]
+				if target == "" && len(m) > 2 {
+					target = m[2] // htmlLink in single quotes
+				}
+				p.links = append(p.links, link{i + 1, target})
 			}
 		}
 	}

@@ -1,12 +1,38 @@
 #!/bin/sh
 # sentinel-watchdog apk post-upgrade (D-102; $1 new version, $2 old). Restarts
-# sentineld only if OpenRC has it started; a failed restart leaves the
-# package installed and says why.
+# sentineld only if OpenRC has it started and the new version does not refuse
+# its configuration (B-050); a failed restart leaves the package installed
+# and says why.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
 
+# refused: the new sentineld definitely refuses the configuration
+# (-validate exit 1); its findings go to stderr. Anything else leaves the
+# restart as before (D6, B-050): undecided (3, a ${VARIABLE} that only the
+# service's environment holds), a timeout (124) or a failed check. The
+# check runs with an empty environment, PATH included: a value the package
+# manager happens to carry must not decide for the service's own.
+refused() {
+	rc=0
+	timeout 30 env -i /usr/bin/sentineld -validate -config /etc/sentinel/sentinel.yaml >&2 || rc=$?
+	[ "$rc" -eq 1 ]
+}
+
+# kept_old: the message when refused keeps the running sentineld. The same
+# text in deb/postinst, rpm/post and apk/post-upgrade: change them together.
+kept_old() {
+	echo "sentinel-watchdog: the new sentineld refuses /etc/sentinel/sentinel.yaml" \
+		"(errors above), so the running sentineld, the previous version, was not restarted;" \
+		"fix the file, check it with 'sentineld -validate -config /etc/sentinel/sentinel.yaml'," \
+		"then run '$1'" >&2
+}
+
 command -v rc-service >/dev/null 2>&1 || exit 0
+if rc-service sentineld status >/dev/null 2>&1 && refused; then
+	kept_old "rc-service sentineld restart"
+	exit 0
+fi
 # The same message in deb/postinst, rpm/post and apk/post-upgrade: change them together.
 rc-service --ifstarted sentineld restart || echo "sentinel-watchdog: sentineld did not restart after the upgrade;" \
 	"see 'rc-service sentineld status' and" \

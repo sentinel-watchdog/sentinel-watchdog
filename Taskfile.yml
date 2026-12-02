@@ -316,6 +316,7 @@ tasks:
       - task: snapshot-tools
       - task: snapshot-check
       - task: package-script-times
+      - task: man-pages
       # One build at a time: archives list the binaries in the order their
       # builds finished, so parallel builds gave tarballs in two orders.
       - go run github.com/goreleaser/goreleaser/v2@{{.GORELEASER_VERSION}} release --snapshot --clean --parallelism 1
@@ -347,6 +348,14 @@ tasks:
         stamp=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y%m%d%H%M.%S 2>/dev/null || date -u -r "${SOURCE_DATE_EPOCH}" +%Y%m%d%H%M.%S)
         find packaging/scripts -type f -exec env TZ=UTC touch -t "$stamp" {} +
 
+  man-pages:
+    desc: Compress the manual pages of packaging/man into bin/man for the packages and archives (B-051); gzip -n stores no name or time, so the same page gives the same bytes
+    internal: true
+    cmds:
+      # Emptied first: a renamed or removed page must not ship (review 3e-4).
+      - rm -rf bin/man && mkdir -p bin/man
+      - for page in packaging/man/*.8; do gzip -n -9 -c "$page" >"bin/man/$(basename "$page").gz"; done
+
   package-tools:
     desc: Build the image that inspects and lints packages (tests/packaging/Dockerfile); works with local or remote Docker contexts
     internal: true
@@ -361,7 +370,7 @@ tasks:
     vars:
       # The checker, the scripts it compares and dist/'s packages, on stdin.
       SOURCES: >-
-        { {{.TREE}} -- packaging deploy tests/packaging;
+        { {{.TREE}} -- packaging deploy tests/packaging configs/examples;
         find dist -maxdepth 1 -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.apk' \) -print0; } | {{.TAR}}
     cmds:
       - >-
@@ -492,7 +501,7 @@ tasks:
           grep -q " ${name}.tar.gz\$" checksums.txt || fail "${name}.tar.gz not in checksums.txt"
           rm -rf "verify-${arch}" && mkdir "verify-${arch}"
           tar -xzf "${name}.tar.gz" -C "verify-${arch}"
-          for f in sentineld sentinelctl LICENSE README.md CHANGELOG.md examples/sentinel.yaml deploy/systemd/sentineld.service deploy/openrc/sentineld; do
+          for f in sentineld sentinelctl LICENSE README.md CHANGELOG.md examples/sentinel.yaml examples/linux-server/sentinel.yaml examples/linux-server/supervisor/http.yaml examples/linux-server/supervisor/jobs.yaml examples/linux-server/supervisor/systemd.yaml man/sentineld.8.gz man/sentinelctl.8.gz deploy/systemd/sentineld.service deploy/openrc/sentineld; do
             [ -f "verify-${arch}/${name}/${f}" ] || fail "${name}: ${f} missing"
           done
           # The OpenRC script must stay executable for a tarball install.

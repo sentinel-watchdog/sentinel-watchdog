@@ -1,0 +1,149 @@
+.\" Manual page of sentinelctl, written by hand (D8, B-051); a Go test
+.\" (cmd/sentinelctl/man_test.go) fails when a command, a flag or an exit
+.\" code of its usage has no entry.
+.TH SENTINELCTL 8 2026-12-02 "Sentinel Watchdog" "System Administration"
+.SH NAME
+sentinelctl \- control the Sentinel Watchdog agent
+.SH SYNOPSIS
+.B sentinelctl
+.I command
+.RI [ flags ]
+.SH DESCRIPTION
+.B sentinelctl
+asks
+.BR sentineld (8)
+over its control socket, except for
+.B validate
+and
+.BR version ,
+which work without the daemon.
+sentineld reads the caller's identity from the kernel and maps it to a tier:
+.I read
+(anyone who can open the socket, see
+.IR daemon.socket_group ),
+.I operate
+(root,
+.IR daemon.access.operator_group ,
+.IR daemon.access.admin_group )
+or
+.I admin
+(root,
+.IR daemon.access.admin_group ).
+Group membership counts from the user's next login.
+.SH COMMANDS
+.TP
+.B status
+Daemon status: version, uptime, configuration digest, modules, audit
+integrity and delivery counters.
+.TP
+.B modules
+The modules known to sentineld and their state.
+.TP
+.B events
+The most recent events, newest first; kept in memory, so a restart empties
+them.
+.TP
+.B audit
+The last audit records and the integrity of the chain.
+.TP
+.B reload
+Reread the configuration (tier operate).
+The new configuration is validated as a whole: any problem keeps the
+running one.
+.TP
+.B config show
+The core configuration, secrets redacted.
+.TP
+.B supervisor list
+Supervised services and jobs, and their state.
+.TP
+.BI "supervisor status" " \fR[\fPname\fR]\fP"
+Details of one or every supervised service.
+.TP
+.B supervisor start
+.TQ
+.B supervisor stop
+.TQ
+.BI "supervisor restart" " name"
+Start, stop (held until the next start) or restart a process service
+(tier operate).
+.TP
+.B supervisor enable
+.TQ
+.BI "supervisor disable" " name"
+Put a service back in supervision, or take it out (tier operate).
+.TP
+.BI "supervisor reset" " name"
+Renew the recovery budget of a process service (tier operate).
+.TP
+.BI "supervisor logs" " name"
+Recent output of a service or job (tier operate).
+.TP
+.B validate
+Check the configuration files, without the daemon, as root would run them.
+It prints one finding per line (error, warning, ignored).
+.TP
+.B version
+Print the version, commit and build date.
+.TP
+.B help
+Print the usage.
+.SH FLAGS
+.TP
+.BI \-socket " path"
+The control socket of sentineld (default
+.IR /run/sentinel/sentinel.sock ).
+.TP
+.B \-json
+Print the result as JSON, for scripts.
+.TP
+.BI \-n " N"
+How many records
+.RB ( audit ),
+events
+.RB ( events )
+or lines
+.RB ( "supervisor logs" )
+to show.
+.TP
+.BI \-timeout " d"
+How long
+.B reload
+waits for its result, as a duration such as 2m.
+.TP
+.BI \-config " file"
+The central configuration file for
+.B validate
+(default
+.IR /etc/sentinel/sentinel.yaml ).
+.TP
+.B \-all
+With
+.BR validate :
+also check the directories of disabled modules.
+.SH EXIT STATUS
+.IP 0
+Success.
+.IP 1
+Invalid configuration, daemon unreachable, request refused or failed.
+.IP 2
+Usage.
+.IP 3
+With
+.B validate
+only: undecided.
+The only problems are
+.BI ${ VARIABLE }
+references that are not set in this environment (it may not be the
+service's), or the result could not be written.
+.SH FILES
+.TP
+.I /etc/sentinel/sentinel.yaml
+The central configuration file.
+.TP
+.I /run/sentinel/sentinel.sock
+The control socket.
+.SH SEE ALSO
+.BR sentineld (8).
+.PP
+Documentation: https://github.com/sentinel-watchdog/sentinel-watchdog/tree/main/docs

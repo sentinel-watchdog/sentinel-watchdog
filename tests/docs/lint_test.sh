@@ -75,6 +75,29 @@ put b.md <<'X'
 X
 expect "what does not resolve" a.md:1 a.md:2 a.md:3 a.md:4 a.md:5 a.md:6 a.md:7
 
+# B-055: README.md and CHANGELOG.md ship in the packages, outside the
+# repository: their links are absolute, to main, and still checked.
+put README.md <<'X'
+[up](#b) [a](docs/a.md) [b](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/a.md)
+[c](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/none.md)
+<img src="https://raw.githubusercontent.com/sentinel-watchdog/sentinel-watchdog/main/docs/i.png">
+[d](https://github.com/sentinel-watchdog/sentinel-watchdog/tree/main/docs#x)
+<img src="d/i.png">
+<a href='docs/a.md'>single quotes</a>
+<span data-href='docs/a.md'>not a link</span>
+<a href = 'docs/a.md'>spaces</a>
+# B
+X
+put CHANGELOG.md <<'X'
+[r]: docs/a.md
+X
+put docs/a.md </dev/null
+put docs/i.png </dev/null
+put docs/b.md <<'X'
+[fine](a.md)
+X
+expect "shipped pages" CHANGELOG.md:1 README.md:1 README.md:2 README.md:5 README.md:6 README.md:8
+
 printf 'one \342\200\224 two\n' | put a.txt
 printf 'one \342\200\223 two\n' | put b.go
 expect "dashes" a.txt:1 b.go:1

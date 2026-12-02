@@ -14,8 +14,8 @@ Each release has, for `amd64` (`x86_64`) and `arm64` (`aarch64`):
 
 | File | Content |
 |---|---|
-| `sentinel-watchdog_<version>_<arch>.deb`, `sentinel-watchdog-<version>-1.<arch>.rpm`, `sentinel-watchdog_<version>_<arch>.apk` | packages: the binaries in `/usr/bin`, the systemd unit (deb, rpm) or the OpenRC script (apk), `/etc/sentinel/sentinel.yaml`, documentation and examples in `/usr/share/doc/sentinel-watchdog/` |
-| `sentinel-watchdog_<version>_linux_<arch>.tar.gz` | `sentineld`, `sentinelctl`, `LICENSE`, `README.md`, `CHANGELOG.md`, `examples/sentinel.yaml`, `examples/supervisor/http.yaml`, `examples/supervisor/process.yaml`, `examples/supervisor/systemd.yaml`, `examples/supervisor/jobs.yaml`, `deploy/systemd/sentineld.service`, `deploy/openrc/sentineld` |
+| `sentinel-watchdog_<version>_<arch>.deb`, `sentinel-watchdog-<version>-1.<arch>.rpm`, `sentinel-watchdog_<version>_<arch>.apk` | packages: the binaries in `/usr/bin`, their manual pages in `/usr/share/man/man8`, the systemd unit (deb, rpm) or the OpenRC script (apk), `/etc/sentinel/sentinel.yaml`, documentation and examples (including `examples/linux-server/`) in `/usr/share/doc/sentinel-watchdog/` |
+| `sentinel-watchdog_<version>_linux_<arch>.tar.gz` | `sentineld`, `sentinelctl`, `man/sentineld.8.gz`, `man/sentinelctl.8.gz`, `LICENSE`, `README.md`, `CHANGELOG.md`, `examples/sentinel.yaml`, `examples/supervisor/http.yaml`, `examples/supervisor/process.yaml`, `examples/supervisor/systemd.yaml`, `examples/supervisor/jobs.yaml`, `examples/linux-server/sentinel.yaml`, `examples/linux-server/supervisor/http.yaml`, `examples/linux-server/supervisor/systemd.yaml`, `examples/linux-server/supervisor/jobs.yaml`, `deploy/systemd/sentineld.service`, `deploy/openrc/sentineld` |
 | `<binary>_<version>_linux_<arch>.cdx.json` | CycloneDX SBOM of each binary: the Go modules and standard library linked into it |
 | `checksums.txt` | SHA-256 of every file above |
 | `checksums.txt.sigstore.json` | release only: the signature of `checksums.txt` (Sigstore bundle) |
@@ -129,13 +129,23 @@ sentinelctl status
   job, and with it the package manager.
 - **Upgrade** keeps your `sentinel.yaml` (the new default lands beside it as
   `.dpkg-dist`, `.rpmnew` or `.apk-new`) and restarts sentineld only if it
-  runs; a restart also restarts the processes it supervises. If the new
-  version rejects your configuration, the upgrade still completes, prints
-  that sentineld did not restart, and the service stays down until you fix
-  it: check with `sentineld -validate -config /etc/sentinel/sentinel.yaml`,
-  then `systemctl reset-failed sentineld` (systemd stops retrying after a
-  few failed starts) and `systemctl restart sentineld`; on Alpine,
-  `rc-service sentineld restart`.
+  is running; a restart also restarts the processes it supervises. Before
+  restarting a running sentineld, the package script runs
+  `sentineld -validate -config /etc/sentinel/sentinel.yaml` with an empty
+  environment (`env -i`) and a 30 s timeout. If the new version refuses the
+  configuration (exit 1), the upgrade still completes, does not restart
+  the service, and prints the errors to stderr: the previous sentineld
+  keeps running until you fix the file, check it with
+  `sentineld -validate -config /etc/sentinel/sentinel.yaml`, and run
+  `systemctl restart sentineld` (`rc-service sentineld restart` on
+  Alpine). Any other result from the check, including exit 3 (undecided:
+  an unset `${VARIABLE}` that only the service's environment holds, such
+  as an `EnvironmentFile` or `/etc/conf.d/sentineld`) or a timeout,
+  restarts sentineld as before. A stopped service is not checked. If a
+  restart itself fails, the upgrade completes and prints that sentineld
+  did not restart along with the status command: find the cause with
+  `systemctl status sentineld`, run `systemctl reset-failed sentineld` if
+  systemd stopped retrying, then start it again.
 - **Removal** stops and disables sentineld (a stop that fails, or one a
   `policy-rc.d` denies, stops the removal; on Alpine apk removes the
   package anyway, so stop sentineld first: `rc-service sentineld stop`)

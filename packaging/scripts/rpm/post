@@ -2,11 +2,33 @@
 # sentinel-watchdog rpm %post (D-102). $1 is the number of installed
 # instances after this transaction: 1 on install, 2 or more on upgrade.
 # Never enables or starts sentineld; on an upgrade, restarts it only if it
-# runs. The new %post runs before the old package's %preun and %postun,
-# which do nothing on an upgrade.
+# runs and the new version does not refuse its configuration (B-050). The
+# new %post runs before the old package's %preun and %postun, which do
+# nothing on an upgrade.
 set -eu
 PATH=/usr/sbin:/usr/bin:/sbin:/bin
 export PATH
+
+# refused: the new sentineld definitely refuses the configuration
+# (-validate exit 1); its findings go to stderr. Anything else leaves the
+# restart as before (D6, B-050): undecided (3, a ${VARIABLE} that only the
+# service's environment holds), a timeout (124) or a failed check. The
+# check runs with an empty environment, PATH included: a value the package
+# manager happens to carry must not decide for the service's own.
+refused() {
+	rc=0
+	timeout 30 env -i /usr/bin/sentineld -validate -config /etc/sentinel/sentinel.yaml >&2 || rc=$?
+	[ "$rc" -eq 1 ]
+}
+
+# kept_old: the message when refused keeps the running sentineld. The same
+# text in deb/postinst, rpm/post and apk/post-upgrade: change them together.
+kept_old() {
+	echo "sentinel-watchdog: the new sentineld refuses /etc/sentinel/sentinel.yaml" \
+		"(errors above), so the running sentineld, the previous version, was not restarted;" \
+		"fix the file, check it with 'sentineld -validate -config /etc/sentinel/sentinel.yaml'," \
+		"then run '$1'" >&2
+}
 
 case "${1:-}" in
 	'' | *[!0-9]*)
@@ -17,6 +39,10 @@ esac
 [ -d /run/systemd/system ] || exit 0
 systemctl daemon-reload
 [ "$1" -ge 2 ] || exit 0
+if systemctl is-active --quiet sentineld.service && refused; then
+	kept_old "systemctl restart sentineld"
+	exit 0
+fi
 # The same message in deb/postinst, rpm/post and apk/post-upgrade: change them together.
 systemctl try-restart sentineld.service || echo "sentinel-watchdog: sentineld did not restart after the upgrade;" \
 	"see 'systemctl status sentineld' and" \

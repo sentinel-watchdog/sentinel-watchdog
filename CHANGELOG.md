@@ -21,6 +21,13 @@ uses [Semantic Versioning](https://semver.org/).
   because it has no `user`; `user: root` silences it.
 - `sentinelctl status` shows `log records dropped: N`, and `core.status`
   carries `log_records_dropped` (Phase 3e-3, D-106).
+- Manual pages `sentineld(8)` and `sentinelctl(8)`, shipped in the
+  packages and tarballs (Phase 3e-4, D-107).
+- Example profile `linux-server` (`examples/linux-server/` in the
+  tarball, `/usr/share/doc/sentinel-watchdog/examples/linux-server/` in
+  the packages): enables the supervisor without `systemd_restart`,
+  observes `systemd-journald` and a local HTTP check, and runs one
+  hourly `df -P /` job as `nobody`.
 
 ### Changed
 
@@ -42,6 +49,15 @@ uses [Semantic Versioning](https://semver.org/).
   written at the same time: the outcome may reach the audit log just
   after the client has its answer.
 - `sentineld -version` exits 1 when it cannot write its output.
+- Upgrading a running `sentineld` package checks the configuration
+  against the new binary with an empty environment (`env -i`) before
+  restarting: if the new version refuses it (exit `1`), the upgrade
+  succeeds without restarting, and the previous `sentineld` keeps
+  running.
+- `sentineld -validate` and `sentinelctl validate` exit `3`, not `1`,
+  when the only problems are unset `${VARIABLE}` references or when the
+  result cannot be written; `sentinelctl validate` handles `SIGPIPE` and
+  exits `3` rather than dying when stdout is closed.
 
 ### Fixed
 
@@ -58,6 +74,9 @@ uses [Semantic Versioning](https://semver.org/).
 - A command that finished near its deadline could lose its answer when
   the audit outcome was slow (B-044).
 - A closed stderr or stdout no longer kills sentineld with SIGPIPE.
+- Relative links in the shipped `README.md` and `CHANGELOG.md` now point
+  to the repository on `main`, and `task lint-docs` rejects relative
+  links (other than `#anchor`) in those two files.
 
 ## [0.3.1] - 2026-11-24
 
@@ -557,7 +576,7 @@ Preview: the core (Phases 2a-2c) and the Supervisor's HTTP checks
   `test-linux` (local or remote Docker, sources streamed as tar),
   `lint-actions`, `labels`, `tidy-check`.
 - Module architecture and configuration layout
-  ([ADR-0015](docs/adr/0015-modules-and-configuration-layout.md)): core,
+  ([ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md)): core,
   platform adapters and modules (supervisor, firewall, later remote and
   monitor); central `sentinel.yaml` with module switches and safety gates
   plus one configuration directory per module.
