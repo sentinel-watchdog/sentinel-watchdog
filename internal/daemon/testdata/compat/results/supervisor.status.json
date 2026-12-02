@@ -1,0 +1,42 @@
+{
+  "max_concurrent_checks": 16,
+  "max_concurrent_runs": 32,
+  "checks_in_flight": 0,
+  "state_not_saved": false,
+  "processes_armed": false,
+  "pending_cleanups": 0,
+  "state_recovered": false,
+  "output_dropped": 0,
+  "services": [
+    {
+      "name": "web",
+      "type": "http",
+      "endpoint": "https://web.example.org",
+      "state": "failed",
+      "check_interval": "1s",
+      "timeout": "10s",
+      "since": "2026-12-02T12:00:00Z",
+      "last_check": "2026-12-02T12:00:00Z",
+      "last_failure": "check_failed",
+      "consecutive_failures": 1,
+      "consecutive_successes": 0,
+      "incident_id": "2b40ca01bcb2b00de9382e93abbc25a2",
+      "checks": 1,
+      "failures": 1,
+      "last_duration_ms": 0,
+      "last_slot_wait_ms": 0,
+      "stalled": false,
+      "pid": 0,
+      "starts": 0,
+      "output_lost": false,
+      "memory_limit": 0,
+      "memory_rss": 0,
+      "memory_unknown": false,
+      "restarts": 0,
+      "attempts": 0,
+      "max_attempts": 0,
+      "unit_restarts": 0
+    }
+  ],
+  "jobs": []
+}

@@ -1,0 +1,16 @@
+# Frozen 1.0 event types: the module that emits each and its severity
+# (docs/compatibility.md). Add lines; never remove or change one.
+core audit_integrity_broken critical
+core audit_write_failed critical
+core config_reload_failed error
+core config_reloaded info
+core configuration_error error
+core daemon_error error
+supervisor job_failed error
+supervisor job_succeeded info
+supervisor job_timeout error
+supervisor service_failed error
+supervisor service_flapping warning
+supervisor service_recovered info
+supervisor service_recovery_exhausted critical
+supervisor service_restarted warning

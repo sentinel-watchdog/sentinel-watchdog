@@ -1,0 +1,18 @@
+# Frozen 1.0 socket commands and the tier each needs (docs/compatibility.md).
+# Every 1.x serves each of them at this tier or a lower one. Add lines; never
+# remove or raise one.
+core.audit read
+core.config_show read
+core.events read
+core.modules read
+core.reload operate
+core.status read
+supervisor.disable operate
+supervisor.enable operate
+supervisor.list read
+supervisor.logs operate
+supervisor.reset operate
+supervisor.restart operate
+supervisor.start operate
+supervisor.status read
+supervisor.stop operate

@@ -1,0 +1,56 @@
+# Frozen 1.0 configuration (docs/compatibility.md): every key of the central
+# file, both forms of a route, each value format. Every 1.x must load it
+# without a problem or a warning. Edit only to add keys; never remove or
+# change one.
+version: 1
+daemon:
+  socket: /run/sentinel/sentinel.sock
+  socket_mode: "0660"
+  socket_group: sentinel
+  state_dir: /var/lib/sentinel
+  timezone: Europe/Rome
+  shutdown_timeout: 45s
+  log:
+    level: warn
+    format: json
+  access:
+    operator_group: sentinel-operators
+    admin_group: sentinel-admins
+notifications:
+  channels:
+    - name: ops
+      type: webhook
+      enabled: true
+      url: https://hooks.example.com/sentinel
+      method: PUT
+      timeout: 15s
+      headers:
+        Authorization: Bearer ${SENTINEL_COMPAT_TOKEN}
+        Content-Type: application/json
+      retry:
+        attempts: 4
+        delay: 2s
+        backoff: exponential
+        max_delay: 2m
+      success_status_codes: [200, 202]
+      tls:
+        ca_file: ${SENTINEL_COMPAT_CA}
+        server_name: hooks.internal
+        insecure_skip_verify: false
+      repeat_interval: 30m
+    - name: pager
+      type: webhook
+      enabled: false
+      url: https://pager.example.com/hook
+      retry: {backoff: fixed}
+      tls: {insecure_skip_verify: true}
+  core:
+    channels: [ops]
+    events: [daemon_error, config_reload_failed]
+modules:
+  supervisor:
+    enabled: true
+    processes: true
+    systemd_restart: true
+  firewall:
+    enabled: false

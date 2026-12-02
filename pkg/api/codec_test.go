@@ -86,6 +86,53 @@ func TestReadResponseRejectsAmbiguousResponses(t *testing.T) {
 	}
 }
 
+// A 1.x client reads the answers of a later 1.x daemon (D-108): members it
+// does not know are ignored, in the envelope, in the error and inside the
+// result. What makes a response ambiguous is still refused: a duplicate
+// member at any depth, invalid UTF-8, both or neither of result and error,
+// and an error without a code (a misspelt "code" must not pass as empty).
+func TestReadResponseCompatibility(t *testing.T) {
+	tests := []struct {
+		name string
+		in   string
+		code Code   // for a valid error response
+		err  string // substring; "" means valid
+	}{
+		{"unknown envelope member", `{"version":1,"result":{"a":1},"trace":"x"}`, "", ""},
+		{"unknown error member", `{"version":1,"error":{"code":"conflict","message":"m","hint":"h"}}`, CodeConflict, ""},
+		{"unknown nested result member", `{"version":1,"result":{"modules":[{"name":"x","new":{"k":true}}]}}`, "", ""},
+		{"unknown error code", `{"version":1,"error":{"code":"rate_limited","message":"m"}}`, "rate_limited", ""},
+		{"only unknown members", `{"version":1,"extra":{}}`, "", "result or an error"},
+		{"duplicate envelope member", `{"version":1,"result":{},"result":{}}`, "", "duplicate"},
+		{"duplicate error member", `{"version":1,"error":{"code":"internal","code":"conflict","message":"m"}}`, "", "duplicate"},
+		{"duplicate nested result member", `{"version":1,"result":{"a":{"b":1,"b":2}}}`, "", "duplicate"},
+		{"duplicate inside an ignored member", `{"version":1,"result":{},"extra":{"b":1,"b":2}}`, "", "duplicate"},
+		{"invalid UTF-8 inside an ignored member", "{\"version\":1,\"result\":{},\"extra\":\"\xff\"}", "", "UTF-8"},
+		{"error without code", `{"version":1,"error":{"message":"m"}}`, "", "error code"},
+		{"misspelt code", `{"version":1,"error":{"cod":"invalid_configuration","message":"m"}}`, "", "error code"},
+		{"result and error", `{"version":1,"result":{},"error":{"code":"internal","message":"m"},"x":1}`, "", "result or an error"},
+		{"null result", `{"version":1,"result":null,"error":null,"trace":"x"}`, "", "result or an error"},
+		{"null result beside an error", `{"version":1,"result":null,"error":{"code":"internal","message":"m"}}`, "", "result or an error"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			resp, err := ReadResponse(strings.NewReader(tt.in + "\n"))
+			if tt.err != "" {
+				if err == nil || !strings.Contains(err.Error(), tt.err) {
+					t.Fatalf("err = %v, want %q", err, tt.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("ReadResponse: %v", err)
+			}
+			if tt.code != "" && (resp.Error == nil || resp.Error.Code != tt.code) {
+				t.Errorf("error = %+v, want code %q", resp.Error, tt.code)
+			}
+		})
+	}
+}
+
 func TestWriteRefusesOversizeMessages(t *testing.T) {
 	big, err := Result(strings.Repeat("x", MaxResponseBytes))
 	if err != nil {
@@ -140,12 +187,14 @@ func FuzzReadResponse(f *testing.F) {
 	f.Add(`{"version":1,"error":{"code":"permission_denied","message":"no"}}` + "\n")
 	f.Add(`{"version":1,"result":{},"error":{"code":"x","message":"y"}}` + "\n")
 	f.Add(`{"version":2,"result":1}` + "\n")
+	f.Add(`{"version":1,"error":{"code":"conflict","message":"m","hint":{}},"trace":[1]}` + "\n")
 	f.Fuzz(func(t *testing.T, in string) {
 		resp, err := ReadResponse(strings.NewReader(in))
 		if err != nil {
 			return
 		}
-		if resp.Version != Version || (resp.Error == nil) == (len(resp.Result) == 0) {
+		if resp.Version != Version || (resp.Error == nil) == (len(resp.Result) == 0) || resp.Result.Kind() == 'n' ||
+			(resp.Error != nil && resp.Error.Code == "") {
 			t.Fatalf("invalid response accepted: %+v", resp)
 		}
 		var buf bytes.Buffer

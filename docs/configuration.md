@@ -96,6 +96,9 @@ that is read. Consequences:
 
 ## Strictness
 
+A file valid for 1.0 stays valid in every 1.x; a key added later is
+refused by older releases ([compatibility](compatibility.md)).
+
 The loader rejects, with file and line number:
 
 - unknown keys at any level (with the list of valid keys);

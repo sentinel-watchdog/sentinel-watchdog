@@ -40,21 +40,35 @@ func ReadRequest(r io.Reader) (Request, error) {
 }
 
 // ReadResponse reads and checks one response line (MaxResponseBytes): the
-// right version and exactly one of result and error.
+// right version, exactly one of a result (not null) and an error, and an
+// error with a code.
+//
+// Unlike ReadRequest, it ignores members it does not know, at any depth: a
+// later 1.x daemon may add them, and its clients keep working
+// (docs/compatibility.md). Duplicate members and invalid UTF-8 are still
+// refused anywhere in the line, ignored members included.
 func ReadResponse(r io.Reader) (Response, error) {
 	line, err := readLine(r, MaxResponseBytes)
 	if err != nil {
 		return Response{}, err
 	}
 	var resp Response
-	if err := json.Unmarshal(line, &resp, json.RejectUnknownMembers(true)); err != nil {
+	if err := json.Unmarshal(line, &resp); err != nil {
 		return Response{}, fmt.Errorf("api: response: %w", err)
 	}
 	if resp.Version != Version {
 		return Response{}, fmt.Errorf("%w %d (this end speaks %d)", ErrUnsupportedVersion, resp.Version, Version)
 	}
+	// No command answers null: a null result is refused, so that it is
+	// never read as a success (a reload that never happened).
+	if len(resp.Result) > 0 && resp.Result.Kind() == 'n' {
+		return Response{}, errors.New("api: a response holds a result or an error, not a null result")
+	}
 	if (resp.Error == nil) == (len(resp.Result) == 0) {
 		return Response{}, errors.New("api: a response holds a result or an error")
+	}
+	if resp.Error != nil && resp.Error.Code == "" {
+		return Response{}, errors.New("api: an error response has no error code")
 	}
 	return resp, nil
 }

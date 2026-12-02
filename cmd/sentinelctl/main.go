@@ -46,7 +46,8 @@ commands:
   modules [-socket path] [-json]       modules known to sentineld
   events [-n N] [-socket path] [-json] the most recent events, newest first
   audit [-n N] [-socket path] [-json]  last audit records and the chain's integrity
-  reload [-timeout d] [-socket path]   reread the configuration (operate tier)
+  reload [-timeout d] [-socket path] [-json]
+                                       reread the configuration (operate tier)
   config show [-socket path] [-json]   the core configuration, secrets redacted
   supervisor list [-socket path] [-json]
                                        supervised services and their state

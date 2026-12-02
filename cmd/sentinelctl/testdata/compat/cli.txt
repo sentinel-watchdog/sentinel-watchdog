@@ -1,0 +1,21 @@
+# Frozen 1.0 command line of sentinelctl (docs/compatibility.md): each
+# command and the flags it accepts. Add commands and flags; never remove or
+# rename one.
+status -json -socket
+modules -json -socket
+events -json -n -socket
+audit -json -n -socket
+reload -json -socket -timeout
+config show -json -socket
+supervisor list -json -socket
+supervisor status -json -socket
+supervisor start -json -socket
+supervisor stop -json -socket
+supervisor restart -json -socket
+supervisor enable -json -socket
+supervisor disable -json -socket
+supervisor reset -json -socket
+supervisor logs -json -n -socket
+validate -all -config
+version
+help

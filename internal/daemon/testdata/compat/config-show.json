@@ -1,0 +1,79 @@
+{
+  "daemon": {
+    "socket": "/run/sentinel/sentinel.sock",
+    "socket_mode": "0660",
+    "socket_group": "sentinel",
+    "state_dir": "/var/lib/sentinel",
+    "timezone": "Europe/Rome",
+    "shutdown_timeout": "45s",
+    "log": {
+      "level": "warn",
+      "format": "json"
+    },
+    "access": {
+      "operator_group": "sentinel-operators",
+      "admin_group": "sentinel-admins"
+    }
+  },
+  "notifications": {
+    "channels": [
+      {
+        "name": "ops",
+        "type": "webhook",
+        "enabled": true,
+        "url": "https://hooks.example.com/[REDACTED]",
+        "method": "PUT",
+        "timeout": "15s",
+        "headers": {
+          "Authorization": "[REDACTED]",
+          "Content-Type": "application/json"
+        },
+        "retry": {
+          "attempts": 4,
+          "delay": "2s",
+          "backoff": "exponential",
+          "max_delay": "2m0s"
+        },
+        "success_status_codes": [
+          200,
+          202
+        ],
+        "tls": {
+          "ca_file": "/etc/sentinel/ca.pem",
+          "server_name": "hooks.internal"
+        },
+        "repeat_interval": "30m0s"
+      },
+      {
+        "name": "pager",
+        "type": "webhook",
+        "enabled": false,
+        "url": "https://pager.example.com/[REDACTED]",
+        "method": "POST",
+        "timeout": "10s",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "retry": {
+          "attempts": 3,
+          "delay": "5s",
+          "backoff": "fixed",
+          "max_delay": "1m0s"
+        },
+        "tls": {
+          "insecure_skip_verify": true
+        },
+        "repeat_interval": "0s"
+      }
+    ],
+    "core": {
+      "channels": [
+        "ops"
+      ],
+      "events": [
+        "daemon_error",
+        "config_reload_failed"
+      ]
+    }
+  }
+}

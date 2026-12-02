@@ -1,0 +1,5 @@
+{
+  "audit": {"integrity": "broken", "reason": "head_ahead", "where": "no record", "seq": 0},
+  "records": [],
+  "skipped": 0
+}

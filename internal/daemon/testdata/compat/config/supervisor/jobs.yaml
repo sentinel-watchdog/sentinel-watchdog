@@ -1,0 +1,41 @@
+# Frozen 1.0 configuration: every key of cron jobs.
+version: 1
+jobs:
+  - name: nightly-backup
+    type: cron
+    schedule: "30 2 * * *"
+    timezone: Europe/Rome
+    timeout: 2h
+    concurrency_policy: forbid
+    missed_runs: run_once
+    command: /bin/sh
+    args: [-c, "exit 0"]
+    user: "65534"
+    group: "65534"
+    working_dir: /
+    environment:
+      BACKUP_LEVEL: full
+    output:
+      file: /var/log/sentinel-compat-backup.log
+      mode: "0600"
+    stop_signal: SIGTERM
+    stop_timeout: 30s
+    notifications: {channels: [ops], events: [job_failed, job_timeout]}
+    enabled: true
+  - name: sync-reports
+    schedule: "*/15 8-18 * * mon-fri"
+    script: "exec true"
+    shell: /bin/sh
+    user: "65534"
+    group: "65534"
+    concurrency_policy: allow
+    missed_runs: skip
+    output: discard
+    notifications: [ops]
+  - name: refresh-cache
+    schedule: "@hourly"
+    command: /bin/sh
+    user: "65534"
+    group: "65534"
+    concurrency_policy: replace
+    enabled: false

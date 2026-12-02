@@ -1,0 +1,45 @@
+# Frozen 1.0 configuration: every key of process services.
+version: 1
+services:
+  - name: billing-worker
+    type: process
+    command: /bin/sh
+    args: [-c, "exec sleep 3600"]
+    user: "65534"
+    group: "65534"
+    working_dir: /
+    environment:
+      LOG_FORMAT: json
+    output:
+      file: /var/log/sentinel-compat-worker.log
+      mode: "0640"
+    stop_signal: SIGINT
+    stop_timeout: 10s
+    startup_grace: 5s
+    recovery:
+      action: restart
+      max_attempts: 5
+      window: 10m
+      delay: 1s
+      backoff: exponential
+      max_delay: 1m
+      stable_after: 2m
+      cooldown: 10m
+    limits:
+      memory: 512MiB
+    notifications: [ops]
+    enabled: true
+  - name: spool-cleaner
+    script: "exec sleep 3600"
+    shell: /bin/sh
+    user: "65534"
+    group: "65534"
+    output: discard
+    recovery: {backoff: fixed}
+    limits: {memory: 1GiB}
+  - name: logger
+    command: /bin/sh
+    args: [-c, "exec sleep 60"]
+    user: "65534"
+    group: "65534"
+    output: log

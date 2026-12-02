@@ -1,0 +1,35 @@
+{
+  "services": [
+    {
+      "name": "db",
+      "type": "systemd",
+      "state": "failed",
+      "since": "2026-12-02T11:00:00Z",
+      "disabled": true
+    },
+    {
+      "name": "web",
+      "type": "http",
+      "state": "failed",
+      "since": "2026-12-02T11:00:00Z",
+      "disabled": true
+    },
+    {
+      "name": "worker",
+      "type": "process",
+      "state": "failed",
+      "since": "2026-12-02T11:00:00Z",
+      "disabled": true
+    }
+  ],
+  "jobs": [
+    {
+      "name": "backup",
+      "schedule": "@daily",
+      "timezone": "Local",
+      "phase": "blocked",
+      "next_run": "2026-12-02T13:00:00Z",
+      "last_result": "failed"
+    }
+  ]
+}

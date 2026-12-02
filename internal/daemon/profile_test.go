@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"io/fs"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -16,32 +14,7 @@ import (
 // as the packages ship it. A run as root on real hosts is in
 // tests/packaging/lifecycle.sh (sequence A).
 func TestLinuxServerProfile(t *testing.T) {
-	const src = "../../configs/examples/linux-server"
-	// Copied into a private directory: the checkout's modes depend on umask.
-	dir := t.TempDir()
-	copied := 0
-	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(src, path)
-		if err != nil {
-			return err
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			return err
-		}
-		dst := filepath.Join(dir, rel)
-		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-			return err
-		}
-		copied++
-		return os.WriteFile(dst, data, 0o600)
-	})
-	if err != nil || copied == 0 {
-		t.Fatalf("copy %s: %d files, %v", src, copied, err)
-	}
+	dir := copyPrivate(t, "../../configs/examples/linux-server")
 	reg, err := ValidationModules()
 	if err != nil {
 		t.Fatal(err)

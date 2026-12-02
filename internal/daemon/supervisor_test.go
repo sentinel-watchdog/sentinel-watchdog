@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
+	"errors"
 	"log/slog"
 	"net"
 	"os"
@@ -56,7 +57,7 @@ func newSupervisorHarness(t *testing.T, services string) *supervisorHarness {
 	h := &supervisorHarness{dir: t.TempDir(), sock: socketPath(t), checker: &switchable{}, senders: map[string]*sender{}}
 	h.main = filepath.Join(h.dir, "sentinel.yaml")
 	h.write(t, "sentinel.yaml", "version: 1\ndaemon:\n  socket: "+h.sock+"\n  state_dir: "+filepath.Join(h.dir, "state")+
-		"\n  shutdown_timeout: 2s\nnotifications:\n  channels:\n"+
+		"\n  shutdown_timeout: 2s\n  access: {operator_group: ops}\nnotifications:\n  channels:\n"+
 		"    - {name: ops, type: webhook, url: \"https://hooks.example.com/1\"}\n"+
 		"    - {name: pager, type: webhook, url: \"https://hooks.example.com/2\"}\n"+
 		"modules:\n  supervisor: {enabled: true}\n")
@@ -88,6 +89,12 @@ func newSupervisorHarness(t *testing.T, services string) *supervisorHarness {
 			}
 			return authz.Peer{UID: 0}, nil
 		},
+		LookupGroup: func(name string) (uint32, error) {
+			if name == "ops" {
+				return operatorsGID, nil
+			}
+			return 0, errors.New("unknown group")
+		},
 	})
 	if err := h.d.Start(context.Background()); err != nil {
 		t.Fatal(err)
@@ -95,6 +102,10 @@ func newSupervisorHarness(t *testing.T, services string) *supervisorHarness {
 	t.Cleanup(func() { _ = h.d.Stop(context.Background()) })
 	return h
 }
+
+// operatorsGID is the group "ops" of the supervisor harness, its
+// operator_group: a peer in it has the operate tier.
+const operatorsGID = 100
 
 func (h *supervisorHarness) write(t *testing.T, name, body string) {
 	t.Helper()

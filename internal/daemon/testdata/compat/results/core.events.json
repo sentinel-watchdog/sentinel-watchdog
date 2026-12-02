@@ -1,0 +1,25 @@
+{
+  "events": [
+    {
+      "event_id": "2b40ca01bcb2b00de9382e93abbc25a2",
+      "timestamp": "2026-12-02T12:00:00Z",
+      "hostname": "web1",
+      "sentinel_version": "1.0.0",
+      "module": "supervisor",
+      "source": "web",
+      "source_type": "http",
+      "event_type": "service_failed",
+      "severity": "error",
+      "state": "failed",
+      "previous_state": "unknown",
+      "message": "service web failed: 1 consecutive checks failed (check_failed)",
+      "correlation_id": "2b40ca01bcb2b00de9382e93abbc25a2",
+      "attributes": {
+        "consecutive_failures": 1,
+        "endpoint": "https://web.example.org",
+        "failure": "check_failed"
+      }
+    }
+  ],
+  "dropped": 0
+}

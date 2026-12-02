@@ -948,3 +948,11 @@ pattern, where it is used and why.
   waits for it. The closure captures what it needs (peer, command,
   result), so the caller decides when and where it runs without knowing
   what it does (B-044).
+- Frozen samples compared by shape: each 1.x guarantee
+  ([compatibility.md](compatibility.md)) has a 1.0 sample under
+  `testdata/compat/`, run through the real code; the output must keep
+  every member path and JSON type of the sample
+  ([jsonshape](../internal/core/jsonshape/jsonshape.go)). Unlike the usual
+  golden file with an `-update` flag, the test never writes its sample:
+  changing one is a deliberate edit a reviewer sees, and additions pass
+  without one (D-108).

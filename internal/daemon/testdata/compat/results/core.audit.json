@@ -1,0 +1,62 @@
+{
+  "audit": {
+    "integrity": "ok",
+    "seq": 3
+  },
+  "records": [
+    {
+      "seq": 1,
+      "time": "2026-12-02T12:00:00Z",
+      "actor": {
+        "kind": "socket",
+        "uid": 1004,
+        "gid": 1000,
+        "pid": 4242
+      },
+      "action": "core.reload",
+      "result": "denied",
+      "detail": {
+        "tier": "read"
+      },
+      "prev_hash": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "seq": 2,
+      "time": "2026-12-02T12:00:01Z",
+      "actor": {
+        "kind": "socket",
+        "uid": 1006,
+        "gid": 1000,
+        "pid": 4243
+      },
+      "action": "supervisor.disable",
+      "target": "web",
+      "result": "denied",
+      "detail": {
+        "tier": "read"
+      },
+      "prev_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "correlation_id": "QTRYZEWBVPVPFYRWR7Z27M3ACD"
+    },
+    {
+      "seq": 3,
+      "time": "2026-12-02T12:00:02Z",
+      "actor": {
+        "kind": "daemon"
+      },
+      "action": "supervisor.disable",
+      "target": "web",
+      "result": "ok",
+      "correlation_id": "QTRYZEWBVPVPFYRWR7Z27M3ACD",
+      "detail": {
+        "module": "supervisor",
+        "trigger": "operator"
+      },
+      "prev_hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "hash": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  ],
+  "skipped": 0
+}

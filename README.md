@@ -42,7 +42,9 @@ container runtime.
 > v0.3.1 is the first version with packages and binaries, with signed
 > checksums; v0.1.0, v0.2.0 and v0.3.0 are tags without files.
 > [Install](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/install.md)
-> explains how to verify and install them. The status of each phase is in
+> explains how to verify and install them. From 1.0.0, what stays
+> compatible across 1.x is listed in
+> [compatibility](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/compatibility.md). The status of each phase is in
 > [PLAN.md §7](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/PLAN.md#7-phases); the documentation is in
 > [docs/](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/README.md). The architecture
 > ([ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md)) defines

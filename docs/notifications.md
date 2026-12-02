@@ -36,7 +36,7 @@ a versioned envelope around the event:
 
 | Field | Meaning |
 |---|---|
-| `payload_version` | Format of this body; `1`. A change that is not backwards compatible increments it. |
+| `payload_version` | Format of this body; `1`. It stays `1` in every 1.x: members may be added, never removed or retyped ([compatibility](compatibility.md)); receivers ignore members they do not know. An incompatible change increments it, in 2.0 at the earliest. |
 | `event` | The event (below). |
 | `suppressed_count` | Present when `repeat_interval` held back deliveries of the same event since the last one: how many. |
 

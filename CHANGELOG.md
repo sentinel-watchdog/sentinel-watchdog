@@ -28,6 +28,12 @@ uses [Semantic Versioning](https://semver.org/).
   the packages): enables the supervisor without `systemd_restart`,
   observes `systemd-journald` and a local HTTP check, and runs one
   hourly `df -P /` job as `nobody`.
+- [Compatibility in
+  1.x](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/compatibility.md):
+  what stays compatible from 1.0.0 (configuration, socket protocol,
+  `-json`, webhook payload, audit log, command line, exit codes, paths),
+  what may change, and the deprecation policy; each guarantee is tested
+  against frozen 1.0 samples (Phase 3e-5, D-108).
 
 ### Changed
 
@@ -58,6 +64,9 @@ uses [Semantic Versioning](https://semver.org/).
   when the only problems are unset `${VARIABLE}` references or when the
   result cannot be written; `sentinelctl validate` handles `SIGPIPE` and
   exits `3` rather than dying when stdout is closed.
+- `sentinelctl` (and any client of `pkg/api`) ignores members it does not
+  know in a response, so it keeps working with a later 1.x `sentineld`;
+  an error response without a `code` is refused. Requests stay strict.
 
 ### Fixed
 
@@ -73,6 +82,7 @@ uses [Semantic Versioning](https://semver.org/).
   (B-022).
 - A command that finished near its deadline could lose its answer when
   the audit outcome was slow (B-044).
+- `sentinelctl` usage did not show that `reload` takes `-json`.
 - A closed stderr or stdout no longer kills sentineld with SIGPIPE.
 - Relative links in the shipped `README.md` and `CHANGELOG.md` now point
   to the repository on `main`, and `task lint-docs` rejects relative

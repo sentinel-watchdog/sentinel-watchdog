@@ -1,0 +1,3 @@
+# Frozen 1.0 flags of sentineld (docs/compatibility.md). Add flags; never
+# remove or rename one.
+-config -validate -version
