@@ -82,6 +82,22 @@ uses [Semantic Versioning](https://semver.org/).
   (B-022).
 - A command that finished near its deadline could lose its answer when
   the audit outcome was slow (B-044).
+- A read-only `audit` request no longer holds the audit files while it
+  reads up to 50 MiB, so it cannot make the outcome of an operate command
+  wait past its deadline and mark the audit log broken (D-109).
+- At shutdown, `sentineld` waits within its budget for the audit outcomes
+  of commands that have already answered; an outcome it cannot confirm
+  makes the stop report an error and keeps the locks; an outcome refused
+  because the log is closing marks the log broken, and an outcome lost
+  while stopping makes the stop report an error and keep the locks
+  (B-063, D-109).
+- At shutdown, "connections still open at the deadline were cut" is
+  logged only when a connection was actually cut.
+- The control socket no longer stops serving for good when accepting a
+  connection fails for a moment (for example, out of file descriptors):
+  it retries after a pause that grows to 1 s, and logs a warning (D-109).
+- `sentinelctl audit` no longer fails because an older audit file is
+  unreadable when the newer files hold enough records.
 - `sentinelctl` usage did not show that `reload` takes `-json`.
 - A closed stderr or stdout no longer kills sentineld with SIGPIPE.
 - Relative links in the shipped `README.md` and `CHANGELOG.md` now point

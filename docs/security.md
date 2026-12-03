@@ -69,7 +69,13 @@ an action already started: a supervisor action may go on, so check
 that has run, `sentineld` writes the answer and records the outcome
 concurrently (the outcome keeps its own 5 s deadline), so a slow audit
 write does not cost the client its answer and a slow reader does not
-hold the outcome. The request decoder is strict and
+hold the outcome. At shutdown `sentineld` waits for these outcomes
+within its budget (D-109). A read-tier `audit` request holds the audit
+files only while it opens them, so a long scan cannot delay an outcome
+(B-073: a stalled open still could). When
+accepting a connection fails for a moment (out of file descriptors),
+the socket retries after a pause of up to 1 s instead of going silent. The
+request decoder is strict and
 fuzzed. Outside Linux there are no peer credentials, and every request is
 refused (`unavailable`).
 
@@ -94,6 +100,14 @@ truncation by anyone without root; root can rewrite every local copy
 (T-16), so ship the journal off the host when that matters. A broken
 chain is reported and never repaired, and privileged requests stay
 refused until an operator acts ([operations](operations.md#audit-log)).
+
+An outcome that cannot be written (the files stay busy past its 5 s, or
+the log is closing) marks the log broken. If an outcome is lost while
+`sentineld` stops, or is not confirmed in time, the stop reports an
+error and keeps its locks until it exits. The
+next start usually finds the chain intact, so the error in the journal
+is the only trace (D-109, B-065); a record cut halfway is reported as a
+broken chain.
 
 ## Secrets and redaction
 

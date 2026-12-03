@@ -3,6 +3,7 @@ package daemon
 import (
 	"bytes"
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -15,8 +16,10 @@ import (
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/audit"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/clock"
+	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/module"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/state"
+	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/transport"
 	"github.com/sentinel-watchdog/sentinel-watchdog/pkg/api"
 	"github.com/sentinel-watchdog/sentinel-watchdog/pkg/model"
 )
@@ -483,4 +486,230 @@ func TestModuleFault(t *testing.T) {
 	if logs := h.logs.String(); strings.Contains(logs, "token=abc") {
 		t.Errorf("fault text in the log:\n%s", logs)
 	}
+}
+
+// outcomeHarness runs a daemon whose module alpha has an operate command,
+// alpha.kick. When the command runs (its intent is written), a second
+// record starts and pauses holding the audit files, so the command's
+// outcome waits behind it, as B-063 describes. The test resumes it; held
+// is closed once that second record returns.
+func outcomeHarness(t *testing.T, shutdown time.Duration) (h *harness, c *pausedAuditClock, held chan struct{}) {
+	t.Helper()
+	c = &pausedAuditClock{entered: make(chan struct{}), resume: make(chan struct{})}
+	held = make(chan struct{})
+	handle := func(context.Context, string, jsontext.Value) (any, *api.Error) {
+		c.armed.Store(true)
+		go func() {
+			defer close(held)
+			_, _ = h.d.audit.Record(context.Background(), operatorEntry(audit.ResultIntent))
+		}()
+		<-c.entered
+		return "kicked", nil
+	}
+	h = newHarness(t, &testModule{name: "alpha", handle: handle})
+	h.cfg.Daemon.ShutdownTimeout = config.Duration(shutdown)
+	h.d.opts.Commands = map[string][]api.Command{"alpha": {{Name: "alpha.kick", Tier: api.TierOperate}}}
+	c.Clock = h.d.clock
+	h.d.clock = c
+	if err := h.d.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if resp := h.call(t, "alpha.kick", ""); resp.Error != nil {
+		t.Fatalf("alpha.kick: %+v", resp.Error)
+	}
+	return h, c, held
+}
+
+// B-063: an outcome still waiting for the audit files when sentineld
+// stops is recorded before the log closes, when it fits in the shutdown
+// budget, although the socket's share of the budget has ended.
+func TestStopRecordsAnOutcomeStillWaiting(t *testing.T) {
+	// The socket's share ends at 500 ms and the wait at 3 s (the reserve is
+	// 1 s): resuming at 1 s leaves 2 s of margin on a loaded machine.
+	h, c, held := outcomeHarness(t, 4*time.Second)
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.d.Stop(context.Background()) }()
+	time.Sleep(time.Second) // past the socket's share and the modules' stop
+	close(c.resume)
+	<-held
+	if err := <-stopped; err != nil {
+		t.Errorf("Stop = %v, want a clean stop", err)
+	}
+	next := New(h.cfg, nil, h.d.opts)
+	if err := next.Start(context.Background()); err != nil {
+		t.Fatalf("the locks were not released: %v", err)
+	}
+	t.Cleanup(func() { _ = next.Stop(context.Background()) })
+	recs, _, err := next.audit.Tail(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var intent, outcome string
+	for _, r := range recs {
+		if r.Action != "alpha.kick" {
+			continue
+		}
+		switch r.Result {
+		case audit.ResultIntent:
+			intent = r.CorrelationID
+		case audit.ResultOK:
+			outcome = r.CorrelationID
+		}
+	}
+	if intent == "" || outcome != intent {
+		t.Errorf("alpha.kick intent %q, outcome %q: the outcome was lost", intent, outcome)
+	}
+	if got := next.audit.Integrity().State; got != audit.StateOK {
+		t.Errorf("integrity after restart: %s", got)
+	}
+}
+
+// B-063: when the outcome is still waiting at the deadline, Stop says so
+// and keeps both locks: the outcome may still write the audit files. Once
+// it returns, refused as closed, the log is marked broken.
+func TestStopKeepsTheLocksForAnOutcomeStillWaiting(t *testing.T) {
+	for _, otherSocket := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other socket %t", otherSocket), func(t *testing.T) {
+			stopKeepsTheLocksForAnOutcome(t, otherSocket)
+		})
+	}
+}
+
+func stopKeepsTheLocksForAnOutcome(t *testing.T, otherSocket bool) {
+	bg := context.Background()
+	h, c, held := outcomeHarness(t, time.Second)
+	released := false
+	t.Cleanup(func() { // after an early failure too: the test's TempDir must be removable
+		if !released {
+			close(c.resume)
+		}
+		<-held
+		_ = h.d.server.Wait(bg)
+		h.d.server.Release() // the process exit, in production
+		_ = h.d.state.Close()
+	})
+	err := h.d.Stop(bg)
+	if err == nil || !strings.Contains(err.Error(), "still being served or recorded") {
+		t.Errorf("Stop = %v, want it to report the outcome still waiting", err)
+	}
+	// One lock at a time, as in stopKeepsTheLockForAWriterInProgress.
+	cfg := *h.cfg
+	if otherSocket {
+		cfg.Daemon.Socket = socketPath(t)
+	} else {
+		cfg.Daemon.StateDir = filepath.Join(t.TempDir(), "state")
+	}
+	next := New(&cfg, nil, h.d.opts)
+	startErr := next.Start(bg)
+	released = true
+	close(c.resume)
+	<-held
+	// The outcome, refused as closed, is lost and Wait says so.
+	if err := h.d.server.Wait(bg); err == nil || !strings.Contains(err.Error(), "could not be recorded while stopping") {
+		t.Errorf("Wait after the outcome = %v, want it reported lost", err)
+	}
+	if startErr == nil {
+		_ = next.Stop(bg)
+		t.Fatal("a new daemon started beside an outcome still waiting for the audit files")
+	}
+	if got := h.d.audit.Integrity().State; got != audit.StateBroken {
+		t.Errorf("integrity after the outcome was refused = %s, want broken", got)
+	}
+}
+
+// B-063: a privileged command still running at the deadline (its handler
+// ignores the cancellation) may still act and record its outcome; Stop
+// reports it and keeps both locks, even though the audit log itself
+// closed cleanly.
+func TestStopKeepsTheLocksForACommandStillRunning(t *testing.T) {
+	for _, otherSocket := range []bool{false, true} {
+		t.Run(fmt.Sprintf("other socket %t", otherSocket), func(t *testing.T) {
+			stopKeepsTheLocksForACommand(t, otherSocket)
+		})
+	}
+}
+
+func stopKeepsTheLocksForACommand(t *testing.T, otherSocket bool) {
+	bg := context.Background()
+	running, release := make(chan struct{}), make(chan struct{})
+	handle := func(context.Context, string, jsontext.Value) (any, *api.Error) {
+		close(running)
+		<-release // a stuck action that ignores its context
+		return "kicked", nil
+	}
+	h := newHarness(t, &testModule{name: "alpha", handle: handle})
+	h.cfg.Daemon.ShutdownTimeout = config.Duration(time.Second)
+	h.d.opts.Commands = map[string][]api.Command{"alpha": {{Name: "alpha.kick", Tier: api.TierOperate}}}
+	if err := h.d.Start(bg); err != nil {
+		t.Fatal(err)
+	}
+	called := make(chan struct{})
+	go func() {
+		defer close(called)
+		req := api.Request{Version: api.Version, Command: "alpha.kick"}
+		_, _ = transport.Call(bg, h.cfg.Daemon.Socket, req) // cut at the deadline
+	}()
+	<-running
+	released := false
+	t.Cleanup(func() { // after an early failure too: the test's TempDir must be removable
+		if !released {
+			close(release)
+		}
+		<-called
+		_ = h.d.server.Wait(bg)
+		h.d.server.Release() // the process exit, in production
+		_ = h.d.state.Close()
+	})
+	err := h.d.Stop(bg)
+	if err == nil || !strings.Contains(err.Error(), "still being served or recorded") {
+		t.Errorf("Stop = %v, want it to report the command still running", err)
+	}
+	cfg := *h.cfg // one lock at a time, as in stopKeepsTheLockForAWriterInProgress
+	if otherSocket {
+		cfg.Daemon.Socket = socketPath(t)
+	} else {
+		cfg.Daemon.StateDir = filepath.Join(t.TempDir(), "state")
+	}
+	next := New(&cfg, nil, h.d.opts)
+	startErr := next.Start(bg)
+	released = true
+	close(release)
+	if startErr == nil {
+		_ = next.Stop(bg)
+		t.Fatal("a new daemon started beside a privileged command still running")
+	}
+}
+
+// Review 3e-6a (code-review R1, lens-risk R3): an outcome that fails to be
+// recorded while sentineld stops (here it cannot get the files within its
+// 5 s) breaks the log; Stop reports it, although the outcome has finished
+// and the audit log closes cleanly (Q-R2: the loss is reported at stop).
+func TestStopReportsAnOutcomeLostWhileStopping(t *testing.T) {
+	// The outcome gives up at 5 s; the drain lasts until 6 s (8 s less the
+	// reserve), so the outcome finishes within it.
+	h, c, held := outcomeHarness(t, 8*time.Second)
+	stopped := make(chan error, 1)
+	go func() { stopped <- h.d.Stop(context.Background()) }()
+	deadline := time.Now().Add(7 * time.Second)
+	for h.d.audit.Integrity().State != audit.StateBroken {
+		if time.Now().After(deadline) {
+			close(c.resume)
+			t.Fatal("the outcome did not break the log")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(c.resume) // now audit.Close gets the files
+	<-held
+	err := <-stopped
+	if err == nil || !strings.Contains(err.Error(), "could not be recorded while stopping") {
+		t.Errorf("Stop = %v, want it to report the outcome lost while stopping", err)
+	}
+	// Q-R2: the locks are kept, as for an outcome still pending.
+	next := New(h.cfg, nil, h.d.opts)
+	if err := next.Start(context.Background()); err == nil {
+		_ = next.Stop(context.Background())
+		t.Error("a new daemon started after an outcome was lost while stopping")
+	}
+	h.d.server.Release() // the process exit, in production
+	_ = h.d.state.Close()
 }

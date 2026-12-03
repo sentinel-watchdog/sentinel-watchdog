@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -937,6 +938,150 @@ func TestLostOutcomeDuringRotationStopsFurtherChanges(t *testing.T) {
 			}
 			if after := files(t, dir); fmt.Sprint(after) != fmt.Sprint(before) {
 				t.Errorf("files changed after the log broke (sync %d)", pause+1)
+			}
+		})
+	}
+}
+
+// ctxPause is a context whose Err pauses once, on its call number at
+// (from 1), until resume is closed; entered is closed when it pauses. Tail
+// checks Err for every line it reads, so it pauses in the middle of a scan.
+type ctxPause struct {
+	context.Context
+	at      int
+	calls   int
+	entered chan struct{}
+	resume  chan struct{}
+}
+
+func (c *ctxPause) Err() error {
+	if c.calls++; c.calls == c.at {
+		close(c.entered)
+		<-c.resume
+	}
+	return nil
+}
+
+// Audit 3e-6 F2: a reader of the log (core.audit, read tier) never holds
+// back a record. Otherwise a slow scan of a large log could make an
+// outcome wait past its deadline, and a lost outcome breaks the log. The
+// files the reader opened stay readable when that record rotates them and
+// expires the oldest, and it returns the records retained when it began.
+func TestTailDoesNotHoldBackRecords(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		maxFile  int64 // 1: one record per file, so the next record rotates
+		pauseAt  int   // the line Tail is reading when the record comes
+		retained int   // records in the retained files when Tail begins
+	}{
+		{"one file", 0, 5, 20},
+		{"rotation and expiry", 1, 2, retainedFiles},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := openLog(t, newDir(t), tc.maxFile)
+			before := write(t, l, 20)
+			ctx := &ctxPause{Context: context.Background(), at: tc.pauseAt, entered: make(chan struct{}), resume: make(chan struct{})}
+			type tail struct {
+				recs    []Record
+				skipped int
+				err     error
+			}
+			done := make(chan tail, 1)
+			go func() {
+				recs, skipped, err := l.Tail(ctx, 100)
+				done <- tail{recs, skipped, err}
+			}()
+			<-ctx.entered
+			short, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_, err := l.Record(short, entry("core.reload", ResultIntent))
+			close(ctx.resume)
+			if err != nil {
+				t.Fatalf("a record waited for a reader in the middle of its scan: %v", err)
+			}
+			got := <-done
+			if got.err != nil || got.skipped != 0 {
+				t.Fatalf("Tail = %d skipped, %v", got.skipped, got.err)
+			}
+			var gotSeq, wantSeq []uint64
+			for _, r := range got.recs {
+				gotSeq = append(gotSeq, r.Seq)
+			}
+			for _, r := range before[len(before)-tc.retained:] {
+				wantSeq = append(wantSeq, r.Seq)
+			}
+			if !slices.Equal(gotSeq, wantSeq) {
+				t.Errorf("Tail returned %v, want %v: the records retained when it began", gotSeq, wantSeq)
+			}
+		})
+	}
+}
+
+// B-063: an outcome refused because the log is closed is lost like any
+// other: the action it reports has run, so the log is marked broken. An
+// intent or a denial refused as closed changes nothing.
+func TestOutcomeAfterCloseBreaksTheLog(t *testing.T) {
+	for _, tc := range []struct {
+		result Result
+		broken bool
+	}{
+		{ResultOK, true},
+		{ResultFailed, true},
+		{ResultIntent, false},
+		{ResultDenied, false},
+	} {
+		t.Run(string(tc.result), func(t *testing.T) {
+			l := openLog(t, newDir(t), 0)
+			if err := l.Close(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := l.Record(context.Background(), entry("core.reload", tc.result)); !errors.Is(err, ErrClosed) {
+				t.Fatalf("Record after Close = %v, want ErrClosed", err)
+			}
+			if got := l.Integrity().State == StateBroken; got != tc.broken {
+				t.Errorf("broken after a %s refused as closed = %t, want %t (%+v)", tc.result, got, tc.broken, l.Integrity())
+			}
+		})
+	}
+}
+
+// Audit 3e-6 F2: Tail opens the retained files before it reads any. An
+// older file that cannot be read safely fails a Tail that needs it, and
+// only one that needs it (review 3e-6a R3), closing the files already
+// opened; the log stays writable.
+func TestTailAndAnUnsafeRetainedFile(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		spoil func(t *testing.T, path string)
+	}{
+		{"too large", func(t *testing.T, path string) {
+			if err := os.WriteFile(path, bytes.Repeat([]byte("x"), 2+MaxLineBytes), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"symlink", func(t *testing.T, path string) {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Join(filepath.Dir(path), activeFile), path); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := newDir(t)
+			l := openLog(t, dir, 1) // one record per file
+			write(t, l, retainedFiles)
+			tc.spoil(t, filepath.Join(dir, fileName(2)))
+			if recs, _, err := l.Tail(context.Background(), 1); err != nil || len(recs) != 1 {
+				t.Errorf("Tail(1) = %d records, %v; the newest file is enough", len(recs), err)
+			}
+			recs, _, err := l.Tail(context.Background(), 100)
+			if err == nil || !strings.Contains(err.Error(), fileName(2)+" cannot be read") {
+				t.Errorf("Tail = %d records, %v; want %s refused", len(recs), err, fileName(2))
+			}
+			if _, err := l.Record(context.Background(), entry("core.reload", ResultIntent)); err != nil {
+				t.Errorf("record after a refused Tail: %v", err)
 			}
 		})
 	}

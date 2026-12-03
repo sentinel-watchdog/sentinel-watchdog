@@ -465,21 +465,25 @@ func (d *Daemon) stop(ctx context.Context, m *moduleRun, timeout time.Duration) 
 	})
 }
 
-// Stop stops the running modules in reverse start order, then closes the
-// bus, lets the dispatcher deliver what is queued and closes the state
-// directory, all within daemon.shutdown_timeout: the modules share the
-// budget, and a quarter of it is kept for the last deliveries. A module
-// that does not stop in its share is abandoned; the state directory then
-// stays open, since that module may still use it. Delivery that has not
-// finished by the deadline is abandoned too. Stop returns an error naming
-// every module that failed or was abandoned, at start or at stop: the
-// shutdown was not clean. A second Stop does nothing: in particular it
-// never releases a lock the first one kept.
+// Stop stops the running modules in reverse start order, waits for the
+// audit outcomes of commands already answered, then closes the bus, lets
+// the dispatcher deliver what is queued and closes the state directory,
+// all within daemon.shutdown_timeout: the modules and the outcomes share
+// the budget, and a quarter of it is kept for the last deliveries. A
+// module that does not stop in its share is abandoned; the state
+// directory then stays open, since that module may still use it; both
+// locks also stay held while a request or an outcome is still pending.
+// Delivery that has not finished by the deadline is abandoned too. Stop
+// returns an error naming every module that failed or was abandoned, at
+// start or at stop, any request or outcome still pending, and an audit log
+// that broke while stopping: the shutdown was not clean. A second Stop
+// does nothing: in particular it never releases a lock the first one kept.
 func (d *Daemon) Stop(ctx context.Context) error {
 	if !d.started || d.bus == nil || d.stopped {
 		return nil
 	}
 	d.stopped = true
+	brokenBefore := d.audit.Integrity().State == audit.StateBroken
 	d.mu.Lock()
 	d.stopping = true // a reload waiting for the gate gives up
 	d.mu.Unlock()
@@ -514,6 +518,18 @@ func (d *Daemon) Stop(ctx context.Context) error {
 		}
 		mayRun = mayRun || d.mayRun(m) // abandoned, or a Stop that failed
 	}
+	if err := d.waitOutcomes(ctx, deadline, reserve); err != nil {
+		errs = append(errs, err)
+		// A command or its outcome may still run. Today an abandoned module
+		// or an audit record in progress keeps the locks as well; this
+		// does not rely on either (decision 3e-6 item 4).
+		mayRun = true
+	}
+	// An outcome that failed while stopping has finished, but the stop
+	// must not look clean (Q-R2: the loss is reported at stop).
+	if i := d.audit.Integrity(); !brokenBefore && i.State == audit.StateBroken {
+		errs = append(errs, fmt.Errorf("daemon: the audit log broke while stopping (%s): a record may be missing", i.Reason))
+	}
 
 	d.bus.Close() // subscriptions end: the workers finish what is queued
 	if !d.waitWorkers(ctx, max(deadline.Sub(d.clock.Now())-grace, 0), grace) {
@@ -544,6 +560,19 @@ func (d *Daemon) Stop(ctx context.Context) error {
 		d.server.Release()
 	}
 	return errors.Join(errs...)
+}
+
+// waitOutcomes waits, until deadline less reserve, for the audit outcomes
+// of commands whose clients already have their answer (B-063). It runs
+// before the audit log closes, and before the bus does, so that a failure
+// to write one can still be published.
+func (d *Daemon) waitOutcomes(ctx context.Context, deadline time.Time, reserve time.Duration) error {
+	waiting, cancel := context.WithTimeout(ctx, max(deadline.Sub(d.clock.Now())-reserve, 0))
+	defer cancel()
+	if err := d.server.Wait(waiting); err != nil {
+		return fmt.Errorf("daemon: control socket drain: %w", err)
+	}
+	return nil
 }
 
 // stopModules stops the running modules in reverse order, sharing the time

@@ -254,6 +254,20 @@ chain. To recover: keep the evidence (copy `audit.jsonl*` and
 state directory, then restart sentineld, which starts a new chain
 (ADR-0011, D-077).
 
+An operate or admin command answers its client and records its outcome
+at the same time. When an outcome cannot be written, the log is marked
+broken as above. At shutdown sentineld waits for outcomes still being
+recorded, within `shutdown_timeout` less a quarter kept for the last
+notifications. The stop fails, keeping its locks until sentineld exits,
+when a request or outcome is still pending at the end of that wait
+(`control socket drain: requests still being served or recorded`) or
+when an outcome could not be written while stopping (`audit outcomes
+could not be recorded while stopping`). The next start usually finds the
+chain intact, since the record was never written; if a record was cut
+halfway, it reports the chain broken (`torn_tail`): recover as above.
+Check the result of the commands run just before the stop with
+`sentinelctl status`, and keep that journal entry (D-109).
+
 Every 1.x verifies and continues a chain written by an earlier 1.x. An
 older release reading a newer chain (a downgrade over the same
 `state_dir`) may find it broken; recover as above
