@@ -1,0 +1,8 @@
+[
+  {
+    "name": "supervisor",
+    "availability": "available",
+    "enabled": true,
+    "state": "running"
+  }
+]

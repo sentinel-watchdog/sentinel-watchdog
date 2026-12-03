@@ -1,0 +1,192 @@
+{
+  "job_failed abandoned": {
+    "attributes": {
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "started": "2026-12-02T11:59:00Z",
+      "failure": "abandoned",
+      "job": "backup"
+    },
+    "source_type": "cron"
+  },
+  "job_failed exit": {
+    "source_type": "cron",
+    "attributes": {
+      "exit_code": 2,
+      "failure": "exit_code",
+      "job": "backup",
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "started": "2026-12-02T11:59:00Z",
+      "duration_ms": 60000
+    }
+  },
+  "job_failed launch": {
+    "source_type": "cron",
+    "attributes": {
+      "job": "backup",
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "failure": "launch_failed"
+    }
+  },
+  "job_failed signal": {
+    "source_type": "cron",
+    "attributes": {
+      "duration_ms": 60000,
+      "signal": "SIGKILL",
+      "failure": "signal",
+      "job": "backup",
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "started": "2026-12-02T11:59:00Z"
+    }
+  },
+  "job_succeeded": {
+    "attributes": {
+      "job": "backup",
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "started": "2026-12-02T11:59:00Z",
+      "duration_ms": 60000,
+      "exit_code": 0
+    },
+    "source_type": "cron"
+  },
+  "job_timeout": {
+    "source_type": "cron",
+    "attributes": {
+      "job": "backup",
+      "run_id": "abababababababababababababababab",
+      "scheduled": "2026-12-02T11:00:00Z",
+      "started": "2026-12-02T11:59:00Z",
+      "duration_ms": 60000,
+      "signal": "SIGKILL"
+    }
+  },
+  "service_failed http": {
+    "source_type": "http",
+    "attributes": {
+      "consecutive_failures": 3,
+      "endpoint": "https://web.example.org",
+      "failure": "check_failed"
+    }
+  },
+  "service_failed process exit": {
+    "source_type": "process",
+    "attributes": {
+      "startup": true,
+      "failure": "check_failed",
+      "exit_code": 1
+    }
+  },
+  "service_failed process memory": {
+    "attributes": {
+      "failure": "check_failed",
+      "signal": "SIGKILL",
+      "startup": false,
+      "rss_bytes": 629145600,
+      "limit_bytes": 536870912
+    },
+    "source_type": "process"
+  },
+  "service_failed process signal": {
+    "source_type": "process",
+    "attributes": {
+      "failure": "check_failed",
+      "signal": "SIGKILL",
+      "startup": false
+    }
+  },
+  "service_failed process start": {
+    "source_type": "process",
+    "attributes": {
+      "failure": "check_failed"
+    }
+  },
+  "service_failed systemd": {
+    "source_type": "systemd",
+    "attributes": {
+      "failure": "check_failed",
+      "consecutive_failures": 3,
+      "unit": "postgresql.service",
+      "active_state": "failed",
+      "sub_state": "failed"
+    }
+  },
+  "service_flapping systemd": {
+    "attributes": {
+      "restarts": 3,
+      "window_seconds": 1800,
+      "unit": "postgresql.service",
+      "active_state": "failed",
+      "sub_state": "failed"
+    },
+    "source_type": "systemd"
+  },
+  "service_recovered http": {
+    "source_type": "http",
+    "attributes": {
+      "downtime_seconds": 60,
+      "endpoint": "https://web.example.org",
+      "consecutive_successes": 0
+    }
+  },
+  "service_recovered process": {
+    "source_type": "process",
+    "attributes": {
+      "downtime_seconds": 60,
+      "restarts": 3
+    }
+  },
+  "service_recovered systemd": {
+    "source_type": "systemd",
+    "attributes": {
+      "sub_state": "failed",
+      "consecutive_successes": 0,
+      "downtime_seconds": 60,
+      "unit": "postgresql.service",
+      "active_state": "failed"
+    }
+  },
+  "service_recovery_exhausted process": {
+    "source_type": "process",
+    "attributes": {
+      "max_attempts": 5,
+      "window_seconds": 600,
+      "cooldown_seconds": 600,
+      "resume_at": "2026-12-02T12:00:00Z"
+    }
+  },
+  "service_recovery_exhausted systemd": {
+    "source_type": "systemd",
+    "attributes": {
+      "resume_at": "2026-12-02T12:00:00Z",
+      "max_attempts": 3,
+      "window_seconds": 1800,
+      "cooldown_seconds": 3600,
+      "unit": "postgresql.service",
+      "active_state": "failed",
+      "sub_state": "failed"
+    }
+  },
+  "service_restarted process": {
+    "source_type": "process",
+    "attributes": {
+      "attempt": 1,
+      "max_attempts": 5,
+      "trigger": "failure"
+    }
+  },
+  "service_restarted systemd": {
+    "source_type": "systemd",
+    "attributes": {
+      "unit": "postgresql.service",
+      "active_state": "failed",
+      "sub_state": "failed",
+      "attempt": 1,
+      "max_attempts": 3,
+      "trigger": "failure"
+    }
+  }
+}

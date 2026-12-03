@@ -1,0 +1,8 @@
+{
+  "name": "web",
+  "action": "disable",
+  "changed": true,
+  "done": true,
+  "not_saved": false,
+  "phase": "disabled"
+}

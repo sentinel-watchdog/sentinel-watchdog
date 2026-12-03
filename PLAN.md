@@ -234,7 +234,7 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   (B-004, B-021, B-022, B-044)
 - [x] 3e-4 packages: check before an upgrade restarts, manual pages,
   example profile `linux-server`, links (B-050, B-051, B-055)
-- [ ] 3e-5 compatibility guarantees for 1.x: configuration `version: 1`,
+- [x] 3e-5 compatibility guarantees for 1.x: configuration `version: 1`,
   socket API v1, event payload, audit format, CLI; deprecation policy
 - [ ] 3e-6 gosec and threat model review, audit of privileged code,
   documentation pass, v0.4.0 (preview)

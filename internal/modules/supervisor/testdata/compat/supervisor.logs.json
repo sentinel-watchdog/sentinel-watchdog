@@ -1,0 +1,8 @@
+{
+  "name": "nightly",
+  "source": "journal",
+  "lines": [
+    {"time": "2026-12-02T12:00:03Z", "text": "done", "run_id": "0123456789abcdef0123456789abcdef"}
+  ],
+  "truncated": false
+}

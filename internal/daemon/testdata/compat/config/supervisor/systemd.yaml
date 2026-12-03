@@ -1,0 +1,26 @@
+# Frozen 1.0 configuration: every key of systemd services.
+version: 1
+services:
+  - name: nginx
+    unit: nginx.service
+  - name: console
+    type: systemd
+    unit: getty@tty1.service
+    check_interval: 1m
+    timeout: 5s
+    transition_grace: 2m
+    failure_policy:
+      consecutive_failures: 2
+      consecutive_successes: 1
+    recovery:
+      action: restart
+      max_attempts: 3
+      window: 30m
+      delay: 5s
+      backoff: exponential
+      max_delay: 1m
+      stable_after: 5m
+      cooldown: 1h
+      restart_timeout: 3m
+    notifications: {channels: [ops], events: [service_failed]}
+    enabled: true

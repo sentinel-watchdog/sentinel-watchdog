@@ -1,0 +1,17 @@
+{
+  "version": "1.0.0",
+  "started_at": "2026-12-02T12:00:00Z",
+  "uptime_seconds": 0,
+  "modules": [
+    {"name": "alpha", "availability": "available", "enabled": true, "state": "running"},
+    {"name": "firewall", "availability": "planned", "enabled": false}
+  ],
+  "notify_dropped": 0,
+  "log_dropped": 0,
+  "channels": [{"name": "ops", "delivered": 1, "failed": 0, "dropped": 0, "suppressed": 0, "suppressed_lost": 0}],
+  "ignored_dirs": ["/etc/sentinel/firewall"],
+  "audit": {"integrity": "ok", "seq": 0},
+  "config_digest": "",
+  "notify_abandoned": 0,
+  "log_records_dropped": 0
+}

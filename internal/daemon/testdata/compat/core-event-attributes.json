@@ -1,0 +1,15 @@
+{
+  "audit_integrity_broken": {"source_type": "daemon", "attributes": {"reason": "head_ahead"}},
+  "config_reload_failed partial": {
+    "source_type": "daemon",
+    "attributes": {"result": "partial", "digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "restarted": 0, "reconfigured": 0, "started": 0, "stopped": 0, "failed": 1, "warnings": 1}
+  },
+  "config_reload_failed rejected": {"source_type": "daemon", "attributes": {"result": "rejected"}},
+  "config_reloaded": {
+    "source_type": "daemon",
+    "attributes": {"digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "restarted": 1, "reconfigured": 0, "started": 0, "stopped": 0, "failed": 0, "warnings": 0}
+  },
+  "daemon_error": {"source_type": "module", "attributes": {"operation": "start", "failure": "error"}}
+}

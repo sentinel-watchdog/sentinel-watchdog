@@ -1,0 +1,37 @@
+# Frozen 1.0 configuration: every key of the supervisor's settings and HTTP
+# services.
+version: 1
+settings:
+  max_concurrent_checks: 8
+  max_concurrent_runs: 2
+  check_interval: 20s
+  timeout: 5s
+  failure_policy:
+    consecutive_failures: 2
+    consecutive_successes: 2
+services:
+  - name: homepage
+    url: https://www.example.com/
+  - name: billing-api
+    type: http
+    url: https://billing.internal:8443/v1/ping
+    check_interval: 1m
+    timeout: 3s
+    failure_policy: {consecutive_failures: 4, consecutive_successes: 1}
+    method: POST
+    headers:
+      Authorization: "Bearer ${SENTINEL_COMPAT_TOKEN}"
+    body: '{"probe": true}'
+    success_status_codes: [200, 204]
+    body_contains: ok
+    follow_redirects: true
+    address: 10.0.0.5
+    tls:
+      ca_file: ${SENTINEL_COMPAT_CA}
+      server_name: billing.internal
+      min_version: "1.3"
+      insecure_skip_verify: false
+    notifications:
+      channels: [ops]
+      events: [service_failed, service_recovered]
+    enabled: true

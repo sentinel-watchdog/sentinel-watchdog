@@ -185,7 +185,7 @@ stop, and every later start fails with `bind: Address in use`.
 
 ## Reload
 
-`sentinelctl reload [-timeout 2m]` (tier `operate`) or `SIGHUP`. The new
+`sentinelctl reload [-timeout 2m] [-json]` (tier `operate`) or `SIGHUP`. The new
 configuration is validated as a whole; any problem keeps the running one
 and lists every problem. Otherwise only modules whose configuration
 changed restart. `daemon.socket`, `socket_mode`, `socket_group`,
@@ -253,6 +253,11 @@ chain. To recover: keep the evidence (copy `audit.jsonl*` and
 `audit_head.json` off the host), investigate, move the files out of the
 state directory, then restart sentineld, which starts a new chain
 (ADR-0011, D-077).
+
+Every 1.x verifies and continues a chain written by an earlier 1.x. An
+older release reading a newer chain (a downgrade over the same
+`state_dir`) may find it broken; recover as above
+([compatibility](compatibility.md)).
 
 ## Logs
 

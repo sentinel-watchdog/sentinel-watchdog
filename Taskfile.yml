@@ -501,7 +501,7 @@ tasks:
           grep -q " ${name}.tar.gz\$" checksums.txt || fail "${name}.tar.gz not in checksums.txt"
           rm -rf "verify-${arch}" && mkdir "verify-${arch}"
           tar -xzf "${name}.tar.gz" -C "verify-${arch}"
-          for f in sentineld sentinelctl LICENSE README.md CHANGELOG.md examples/sentinel.yaml examples/linux-server/sentinel.yaml examples/linux-server/supervisor/http.yaml examples/linux-server/supervisor/jobs.yaml examples/linux-server/supervisor/systemd.yaml man/sentineld.8.gz man/sentinelctl.8.gz deploy/systemd/sentineld.service deploy/openrc/sentineld; do
+          for f in sentineld sentinelctl LICENSE README.md CHANGELOG.md examples/sentinel.yaml examples/supervisor/http.yaml examples/supervisor/jobs.yaml examples/supervisor/process.yaml examples/supervisor/systemd.yaml examples/linux-server/sentinel.yaml examples/linux-server/supervisor/http.yaml examples/linux-server/supervisor/jobs.yaml examples/linux-server/supervisor/systemd.yaml man/sentineld.8.gz man/sentinelctl.8.gz deploy/systemd/sentineld.service deploy/openrc/sentineld; do
             [ -f "verify-${arch}/${name}/${f}" ] || fail "${name}: ${f} missing"
           done
           # The OpenRC script must stay executable for a tarball install.

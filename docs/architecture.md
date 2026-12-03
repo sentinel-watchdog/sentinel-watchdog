@@ -60,7 +60,7 @@ internal/daemon        wiring: module registry, lifecycle, reload; the only pack
         ├── internal/platform/  executor · privilege · systemd · logsource · journald · peercred · sdnotify ·
         │                       (docker) · (podman) · (kubernetes)
         └── internal/core/      config · module · events · state · notify · audit · authz · transport ·
-                                clock · logging · redact · cronexpr · fstrust · tlsconfig
+                                clock · logging · redact · cronexpr · fstrust · tlsconfig · jsonshape (tests)
                                         └──▶ pkg/model, pkg/api
 ```
 
@@ -184,6 +184,7 @@ Planned entries have no code yet.
 | `internal/core/authz` | Tiers `read`, `operate`, `admin` from peer credentials | 2c-2 |
 | `internal/core/audit` | Hash-chained audit log, start-up check, `sentinelctl audit` | 2c-3a |
 | `internal/core/tlsconfig` | TLS client configuration shared by webhooks and HTTP checks; CA bundles | 3a |
+| `internal/core/jsonshape` | Shape of a JSON document (member paths and kinds) for the compatibility tests; only tests use it | 3e-5 |
 | `internal/core/netspec` | IP, CIDR, port and protocol parsing | planned, 4a |
 | `internal/core/provider` | Provider and capability status, gated clients | planned, 4a |
 | `internal/platform/peercred` | Peer credentials of a socket connection (`SO_PEERCRED`, `SO_PEERGROUPS`) | 2c-2 |

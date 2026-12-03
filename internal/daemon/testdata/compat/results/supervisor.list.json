@@ -1,0 +1,12 @@
+{
+  "services": [
+    {
+      "name": "web",
+      "type": "http",
+      "state": "failed",
+      "since": "2026-12-02T12:00:00Z",
+      "disabled": false
+    }
+  ],
+  "jobs": []
+}

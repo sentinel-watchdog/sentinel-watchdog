@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
+	"io/fs"
 	"log/slog"
 	"net"
 	"os"
@@ -630,4 +631,36 @@ func TestStartRedactsExpandedValues(t *testing.T) {
 			}
 		})
 	}
+}
+
+// copyPrivate copies every file under src into a new private directory, as
+// a package installs it (0700 directories, 0600 files): the checkout's
+// modes depend on the umask, and the loader refuses group-writable files.
+func copyPrivate(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	copied := 0
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, err := filepath.Rel(src, path)
+		if err != nil {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		dst := filepath.Join(dir, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+			return err
+		}
+		copied++
+		return os.WriteFile(dst, data, 0o600)
+	})
+	if err != nil || copied == 0 {
+		t.Fatalf("copy %s: %d files, %v", src, copied, err)
+	}
+	return dir
 }

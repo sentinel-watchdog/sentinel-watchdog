@@ -20,6 +20,7 @@ type fakeSender struct {
 	failures int
 	attempts int
 	payloads []Payload
+	bodies   [][]byte      // as sent, for the compatibility test
 	sent     chan struct{} // receives one value per attempt
 	block    chan struct{} // if set, Send waits on it (or ctx)
 }
@@ -47,6 +48,7 @@ func (f *fakeSender) Send(ctx context.Context, body []byte) error {
 		return err
 	}
 	f.payloads = append(f.payloads, p)
+	f.bodies = append(f.bodies, append([]byte(nil), body...))
 	return nil
 }
 
