@@ -216,26 +216,59 @@ func (l *Log) check() (head, Integrity, error) {
 // its own: the file is not safe to read, too large, has a line longer than
 // MaxLineBytes, or does not end with a newline.
 func (l *Log) eachLine(name string, visit func(n int, line []byte) (reason, where string)) (string, string) {
-	return l.lines(name, false, visit)
-}
-
-// lines is eachLine; with tolerant, a line longer than MaxLineBytes is
-// read to its end and passed to visit truncated (it never parses), so a
-// reader of a damaged file still sees the records after it.
-func (l *Log) lines(name string, tolerant bool, visit func(n int, line []byte) (reason, where string)) (string, string) {
-	f, err := openFile(l.root, name, os.O_RDONLY, l.euid)
-	if errors.Is(err, fs.ErrNotExist) {
+	o, ok := l.openRead(name)
+	if !ok {
+		return ReasonUnreadable, name
+	}
+	if o.f == nil {
 		return "", ""
 	}
-	if err != nil {
-		return ReasonUnreadable, name
+	defer o.f.Close()
+	return scanLines(o, false, visit)
+}
+
+// openedFile is a file opened for reading, with its size then.
+type openedFile struct {
+	name       string
+	f          *os.File // nil: the file does not exist, or is unreadable
+	size       int64
+	unreadable bool // not safe to read, or too large
+}
+
+// openRead opens name for reading; a missing file has a nil f. ok is false
+// when the file is not safe to read or too large.
+func (l *Log) openRead(name string) (o openedFile, ok bool) {
+	f, err := openFile(l.root, name, os.O_RDONLY, l.euid)
+	if errors.Is(err, fs.ErrNotExist) {
+		return openedFile{name: name}, true
 	}
-	defer f.Close()
+	if err != nil {
+		return openedFile{}, false
+	}
 	info, err := f.Stat()
 	if err != nil || info.Size() > l.maxFile+MaxLineBytes {
-		return ReasonUnreadable, name
+		_ = f.Close() // read-only: nothing to flush
+		return openedFile{}, false
 	}
-	r := bufio.NewReaderSize(io.LimitReader(f, info.Size()), MaxLineBytes)
+	return openedFile{name: name, f: f, size: info.Size()}, true
+}
+
+// closeAll closes files opened for reading.
+func closeAll(files []openedFile) {
+	for _, o := range files {
+		if o.f != nil {
+			_ = o.f.Close() // read-only: nothing to flush
+		}
+	}
+}
+
+// scanLines is the loop of eachLine over the size o had when it was
+// opened. With tolerant (Tail), a line longer than MaxLineBytes is read to
+// its end and passed to visit truncated (it never parses), so a reader of
+// a damaged file still sees the records after it.
+func scanLines(o openedFile, tolerant bool, visit func(n int, line []byte) (reason, where string)) (string, string) {
+	name := o.name
+	r := bufio.NewReaderSize(io.LimitReader(o.f, o.size), MaxLineBytes)
 	for n := 1; ; n++ {
 		line, err := r.ReadSlice('\n')
 		switch {
@@ -314,10 +347,10 @@ func (l *Log) release() { <-l.sem }
 // chain is uncertain, so the log marks itself broken (ReasonWriteFailed)
 // and refuses every later record. So does an outcome (ResultOK,
 // ResultFailed) that is not recorded for any other reason (invalid, too
-// large, or it cannot even wait for the files): the action it reports has
-// run, and the log must not go on as if it were complete. A rejected
-// intent or denial changes nothing, since no action ran. A broken log
-// returns ErrBroken.
+// large, it cannot even wait for the files, or the log is closed): the
+// action it reports has run, and the log must not go on as if it were
+// complete. A rejected intent or denial changes nothing, since no action
+// ran. A broken log returns ErrBroken.
 func (l *Log) Record(ctx context.Context, e Entry) (Record, error) {
 	if err := e.validate(); err != nil {
 		l.lost(e, err)
@@ -330,6 +363,7 @@ func (l *Log) Record(ctx context.Context, e Entry) (Record, error) {
 	defer l.release()
 	switch {
 	case l.isClosed():
+		l.lost(e, ErrClosed) // an outcome refused now is lost all the same (B-063)
 		return Record{}, ErrClosed
 	case l.active == nil || l.Integrity().State == StateBroken:
 		return Record{}, ErrBroken
@@ -538,24 +572,34 @@ func (l *Log) mirror(r Record) {
 // Tail returns up to limit of the last records, oldest first, and how many
 // lines it skipped because they do not parse. It reads the retained files
 // as they are, broken or not: Integrity says whether they can be trusted.
-// It stops when ctx ends, since it holds the files that records wait for.
+//
+// It holds the files only to open them, and reads them afterwards up to
+// the size they had then: a reader (core.audit, read tier) never makes a
+// record wait for its scan, which could cost an outcome its deadline and
+// break the log (audit 3e-6 F2). The descriptors stay valid when a later
+// record rotates or expires the files, which are only ever appended to,
+// renamed or removed. It stops when ctx ends.
 func (l *Log) Tail(ctx context.Context, limit int) ([]Record, int, error) {
 	if limit <= 0 {
 		return nil, 0, nil
 	}
-	if err := l.acquire(ctx); err != nil {
+	files, err := l.openRetained(ctx)
+	if err != nil {
 		return nil, 0, err
 	}
-	defer l.release()
-	if l.isClosed() {
-		return nil, 0, ErrClosed
-	}
+	defer closeAll(files)
 	var out []Record
 	skipped := 0
-	for i := 0; i < retainedFiles && len(out) < limit; i++ {
+	for _, o := range files {
+		if len(out) >= limit {
+			break
+		}
+		if o.unreadable { // reached only when the newer files are not enough
+			return nil, 0, fmt.Errorf("audit: %s cannot be read", o.name)
+		}
 		want := limit - len(out)
 		var ring []Record
-		reason, _ := l.lines(fileName(i), true, func(_ int, line []byte) (string, string) {
+		reason, _ := scanLines(o, true, func(_ int, line []byte) (string, string) {
 			if ctx.Err() != nil {
 				return reasonCancelled, ""
 			}
@@ -573,11 +617,36 @@ func (l *Log) Tail(ctx context.Context, limit int) ([]Record, int, error) {
 		case reasonCancelled:
 			return nil, 0, fmt.Errorf("audit: read: %w", ctx.Err())
 		case ReasonUnreadable:
-			return nil, 0, fmt.Errorf("audit: %s cannot be read", fileName(i))
+			return nil, 0, fmt.Errorf("audit: %s cannot be read", o.name)
 		}
 		out = append(ring, out...)
 	}
 	return out, skipped, nil
+}
+
+// openRetained opens the retained files that exist, newest first, while it
+// holds the files, so that no rotation happens in between. It stops at the
+// first one it cannot read safely and returns it marked unreadable: Tail
+// fails only if it needs that file.
+func (l *Log) openRetained(ctx context.Context) ([]openedFile, error) {
+	if err := l.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer l.release()
+	if l.isClosed() {
+		return nil, ErrClosed
+	}
+	var files []openedFile
+	for i := range retainedFiles {
+		o, ok := l.openRead(fileName(i))
+		if !ok {
+			return append(files, openedFile{name: fileName(i), unreadable: true}), nil
+		}
+		if o.f != nil {
+			files = append(files, o)
+		}
+	}
+	return files, nil
 }
 
 func (l *Log) isClosed() bool {

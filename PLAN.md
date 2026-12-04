@@ -237,7 +237,14 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
 - [x] 3e-5 compatibility guarantees for 1.x: configuration `version: 1`,
   socket API v1, event payload, audit format, CLI; deprecation policy
 - [ ] 3e-6 gosec and threat model review, audit of privileged code,
-  documentation pass, v0.4.0 (preview)
+  documentation pass, v0.4.0 (preview); five PRs after the audit (D-109):
+  - [x] 3e-6a socket and audit: reading the audit cannot delay an
+    outcome, outcomes waited for at shutdown (B-063)
+  - [ ] 3e-6b files and configuration
+  - [ ] 3e-6c supervisor and executor
+  - [ ] 3e-6d packages and release
+  - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade
+    rehearsal; then the tag v0.4.0
 - [ ] 3e-7 v0.4.0 run for 14 days on two hosts, then tag v1.0.0
 
 ### Phase 4: Firewall module → v1.x · `todo`

@@ -254,6 +254,24 @@ chain. To recover: keep the evidence (copy `audit.jsonl*` and
 state directory, then restart sentineld, which starts a new chain
 (ADR-0011, D-077).
 
+An operate or admin command answers its client and records its outcome
+at the same time. When an outcome cannot be written, the log is marked
+broken as above. At shutdown sentineld waits for outcomes still being
+recorded, within `shutdown_timeout` less a quarter kept for the last
+notifications. The stop fails, keeping its locks until sentineld exits,
+when a request or outcome is still pending at the end of that wait
+(`control socket drain: requests still being served or recorded`) or
+when an outcome could not be written while stopping (`audit outcomes
+could not be recorded while stopping`). The next start usually finds the
+chain intact, since the record was never written; if a record was cut
+halfway, it reports the chain broken (`torn_tail`): recover as above.
+A stop that ends this way logs `stop incomplete` with the reason. A third
+reason, `the audit log broke while stopping`, means a record (for example
+a module's) could not be written; nothing is pending then, so the locks
+are released. Check the effect of the commands run just before the stop
+(for example the service state in `sentinelctl status`), and keep the
+`stop incomplete` line from the sentineld log (D-109).
+
 Every 1.x verifies and continues a chain written by an earlier 1.x. An
 older release reading a newer chain (a downgrade over the same
 `state_dir`) may find it broken; recover as above
@@ -283,6 +301,7 @@ systemd that output reaches the journal as entries of its own, under
 | `sentinelctl`: permission denied | the user cannot open the socket: add them to `socket_group` and log in again |
 | `sentinelctl`: `permission_denied` from the daemon | the user's tier is too low for the command |
 | `sentinelctl`: `unavailable` | the daemon is stopping, or runs outside Linux (no peer credentials) |
+| `control socket: accept failed; retrying` warning | sentineld could not accept a connection, usually out of file descriptors; it retries every 1 s at most and serves again once descriptors are free. Logged once per run of failures: check `ls /proc/$(pidof sentineld)/fd \| wc -l` against the unit's limit |
 | `systemd notifications disabled` warning | `NOTIFY_SOCKET` is not a valid address; under `Type=notify` the start then times out: check the unit |
 | reload rejected | `sentinelctl reload` lists every problem; `sentineld -validate` shows the same offline |
 | status shows the audit chain broken | see [Audit log](#audit-log); requests that change something are refused until then |

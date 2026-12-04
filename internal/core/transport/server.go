@@ -31,6 +31,14 @@ const (
 	DefaultMaxConns = 32
 )
 
+// The pause after a failed accept starts at acceptRetryMin and doubles up
+// to acceptRetryMax, as net/http does: short enough to serve again soon
+// after the kernel recovers, long enough not to spin while it has not.
+const (
+	acceptRetryMin = 5 * time.Millisecond
+	acceptRetryMax = time.Second
+)
+
 // Run executes a command for peer, already authorized. args is the
 // request's argument object (empty when absent). It returns the value to
 // encode as the result, or an error for the client. ctx ends at the
@@ -95,9 +103,18 @@ type Server struct {
 	ctx    context.Context // ends handlers when the server closes
 	cancel context.CancelFunc
 	mu     sync.Mutex
-	conns  map[net.Conn]struct{}
-	wg     sync.WaitGroup // Serve's accept loop and connection goroutines
+	conns  map[net.Conn]bool // connections being served: true once answered
+	wg     sync.WaitGroup    // Serve's accept loop and connection goroutines
 	closed bool
+	done   chan struct{} // closed once wg is done; created by Shutdown
+	// lost counts the outcomes that could not be recorded; lostBefore is
+	// its value when Shutdown began, so Wait reports those lost since.
+	lost       atomic.Int64
+	lostBefore int64
+
+	// acceptConn is the listener's AcceptUnix; a test replaces it to fail
+	// as a kernel out of descriptors does (audit 3e-6, a-agy A3).
+	acceptConn func() (*net.UnixConn, error)
 
 	releaseOnce sync.Once
 }
@@ -143,7 +160,8 @@ func Listen(opts Options) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{opts: opts, commands: commands, sock: sock, slots: make(chan struct{}, opts.MaxConns),
-		admit: newAdmission(opts.Clock), ctx: ctx, cancel: cancel, conns: map[net.Conn]struct{}{}}
+		admit: newAdmission(opts.Clock), ctx: ctx, cancel: cancel, conns: map[net.Conn]bool{},
+		acceptConn: sock.listener.AcceptUnix}
 	s.SetPolicy(opts.Policy)
 	return s, nil
 }
@@ -161,14 +179,26 @@ func (s *Server) Serve() {
 }
 
 func (s *Server) accept() {
+	var pause time.Duration // 0 after a successful accept
 	for {
-		conn, err := s.sock.listener.AcceptUnix()
-		if err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				s.opts.Logger.Error("control socket: accept failed; no longer serving", "error", err)
-			}
+		conn, err := s.acceptConn()
+		if errors.Is(err, net.ErrClosed) {
 			return
 		}
+		if err != nil {
+			// Out of descriptors or kernel memory, for a moment: stopping
+			// here would leave the socket bound and every client, root
+			// included, waiting until a restart (audit 3e-6, a-agy A3).
+			pause = nextPause(pause)
+			if pause == acceptRetryMin { // the first failure in a row
+				s.opts.Logger.Warn("control socket: accept failed; retrying", "error", err)
+			}
+			if !s.sleep(pause) {
+				return
+			}
+			continue
+		}
+		pause = 0
 		// The kernel's credentials are a snapshot taken at connect():
 		// reading them does not block.
 		peer, peerErr := s.opts.Peer(conn)
@@ -244,7 +274,11 @@ func (s *Server) serve(conn net.Conn, peer authz.Peer, peerErr error) {
 		// harmlessly in the second case.
 		_ = api.WriteResponse(conn, s.fail("response could not be written", err))
 	}
-	_ = conn.Close() // the client has its answer; a second Close is harmless
+	// The client has its answer: marked before the close, so a Shutdown
+	// that gives up from now on neither closes it nor reports it cut; it
+	// reports a pending outcome through Wait.
+	s.answered(conn)
+	_ = conn.Close()
 	recorded.Wait()
 }
 
@@ -330,7 +364,9 @@ func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) (api.Resp
 	return resp, func() {
 		done, cancel := context.WithTimeout(base, s.opts.Timeout)
 		defer cancel()
-		_ = s.record(done, peer, b.Command, target, result, correlation, detail)
+		if s.record(done, peer, b.Command, target, result, correlation, detail) != nil {
+			s.lost.Add(1) // reported by the recorder; Wait reports it at stop
+		}
 	}
 }
 
@@ -384,14 +420,44 @@ func (s *Server) fail(message string, err error) api.Response {
 	return api.Fail(api.CodeInternal, message)
 }
 
+// nextPause returns the pause after a failed accept, given the previous
+// one (0 after a success): acceptRetryMin, then doubling up to
+// acceptRetryMax.
+func nextPause(prev time.Duration) time.Duration {
+	return min(max(2*prev, acceptRetryMin), acceptRetryMax)
+}
+
+// sleep pauses for d on the server's clock; it returns false, at once, when
+// the server shuts down first.
+func (s *Server) sleep(d time.Duration) bool {
+	t := s.opts.Clock.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-t.C():
+		return true
+	case <-s.ctx.Done():
+		return false
+	}
+}
+
 func (s *Server) track(conn net.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return false
 	}
-	s.conns[conn] = struct{}{}
+	s.conns[conn] = false
 	return true
+}
+
+// answered marks a tracked conn as answered: its outcome may still be
+// recorded.
+func (s *Server) answered(conn net.Conn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, tracked := s.conns[conn]; tracked {
+		s.conns[conn] = true
+	}
 }
 
 func (s *Server) untrack(conn net.Conn) {
@@ -412,7 +478,8 @@ func (s *Server) Close(ctx context.Context) error {
 // still open, then removes the socket file. The lock stays held until
 // Release: a second sentineld cannot start while this one still stops its
 // modules or writes its audit log. It returns an error if connections had
-// to be cut.
+// to be cut; one whose client already has its answer is not cut, even
+// while its outcome is still being recorded: Wait waits for that.
 func (s *Server) Shutdown(ctx context.Context) error {
 	s.mu.Lock()
 	if s.closed {
@@ -420,23 +487,79 @@ func (s *Server) Shutdown(ctx context.Context) error {
 		return nil
 	}
 	s.closed = true
+	s.lostBefore = s.lost.Load()
+	done := make(chan struct{})
+	s.done = done
 	s.mu.Unlock()
 	s.cancel()
 	_ = s.sock.listener.Close() // ends accept
-	done := make(chan struct{})
+	// Ends once every connection has been served and every outcome
+	// recorded; Wait reads done.
 	go func() { s.wg.Wait(); close(done) }()
 	var err error
 	select {
 	case <-done:
 	case <-ctx.Done():
-		err = errors.New("transport: connections still open at the deadline were cut")
 		s.mu.Lock()
-		for conn := range s.conns {
+		for conn, answered := range s.conns {
+			if answered {
+				continue // serve closes it
+			}
+			err = errors.New("transport: connections still open at the deadline were cut")
 			_ = conn.Close() // unblocks their reads and writes
 		}
 		s.mu.Unlock()
 	}
 	return errors.Join(err, s.sock.removeFile())
+}
+
+// Wait waits, after Shutdown, until every connection has been served and
+// the outcome of every privileged command recorded (B-063): a client may
+// have its answer while its outcome is still being written, and the audit
+// log must not close under it. It returns an error when ctx ends first,
+// when an outcome could not be recorded since Shutdown began (it has
+// finished, but the stop is not clean), or when Shutdown has not been
+// called.
+func (s *Server) Wait(ctx context.Context) error {
+	s.mu.Lock()
+	done, lostBefore := s.done, s.lostBefore
+	s.mu.Unlock()
+	if done == nil {
+		return errors.New("transport: Wait before Shutdown")
+	}
+	if !s.drained(done) {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			// Both may be ready at once, and select picks either: finished
+			// counts even when ctx has ended too (review 3e-6a R4).
+			if !s.drained(done) {
+				return fmt.Errorf("transport: requests still being served or recorded: %w", ctx.Err())
+			}
+		}
+	}
+	if n := s.lost.Load() - lostBefore; n > 0 {
+		return fmt.Errorf("transport: %d audit outcomes could not be recorded while stopping", n)
+	}
+	return nil
+}
+
+// drained reports whether nothing is left to serve or record after
+// Shutdown: done is closed, or no connection is tracked (none can be any
+// more), even if the goroutine that closes done has not run yet.
+func (s *Server) drained(done <-chan struct{}) bool {
+	s.mu.Lock()
+	idle := len(s.conns) == 0
+	s.mu.Unlock()
+	if idle {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
 }
 
 // Release releases the socket's lock and its directory, once the daemon

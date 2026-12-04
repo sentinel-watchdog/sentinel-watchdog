@@ -57,9 +57,21 @@ type recorder struct {
 	failOn       audit.Result
 	outcomeDelay time.Duration
 	outcomeLeft  time.Duration
+	// With outcomeGate set, an outcome closes outcomeEntered and waits for
+	// outcomeGate to close (both set before the server runs).
+	outcomeEntered chan struct{}
+	outcomeGate    chan struct{}
 }
 
 func (r *recorder) Record(ctx context.Context, e audit.Entry) (audit.Record, error) {
+	if (e.Result == audit.ResultOK || e.Result == audit.ResultFailed) && r.outcomeGate != nil {
+		close(r.outcomeEntered)
+		select {
+		case <-r.outcomeGate:
+		case <-ctx.Done():
+			return audit.Record{}, ctx.Err()
+		}
+	}
 	if e.Result == audit.ResultOK || e.Result == audit.ResultFailed {
 		if deadline, ok := ctx.Deadline(); ok {
 			r.mu.Lock()
@@ -915,4 +927,355 @@ func FuzzTargetOf(f *testing.F) {
 			t.Fatal("a command without a target got one")
 		}
 	})
+}
+
+// B-063: Shutdown does not report a connection as cut once its client has
+// the answer, even though its outcome is still being recorded; Wait, after
+// Shutdown, waits for that outcome until its context ends.
+func TestWaitForTheOutcomesAfterShutdown(t *testing.T) {
+	path := socketPath(t)
+	opts := options(path, root, Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo})
+	rec := opts.Recorder.(*recorder)
+	rec.outcomeEntered, rec.outcomeGate = make(chan struct{}), make(chan struct{})
+	s, err := Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Serve()
+	defer s.Release()
+	bg := context.Background()
+	if err := s.Wait(bg); err == nil {
+		t.Error("Wait before Shutdown returned nil")
+	}
+	if resp := call(t, path, "core.reload"); resp.Error != nil {
+		t.Fatalf("core.reload: %+v", resp.Error)
+	}
+	<-rec.outcomeEntered
+	for !allAnswered(s) { // the outcome runs beside the reply: wait for the reply too
+		time.Sleep(time.Millisecond)
+	}
+	short, cancel := context.WithTimeout(bg, 50*time.Millisecond)
+	defer cancel()
+	if err := s.Shutdown(short); err != nil {
+		t.Errorf("Shutdown = %v; the only connection left had its answer", err)
+	}
+	held, cancelHeld := context.WithTimeout(bg, 50*time.Millisecond)
+	defer cancelHeld()
+	if err := s.Wait(held); err == nil {
+		t.Error("Wait returned while an outcome was still being recorded")
+	}
+	close(rec.outcomeGate)
+	for i := range 2 { // a second Wait returns at once
+		if err := s.Wait(bg); err != nil {
+			t.Fatalf("Wait %d after the outcome: %v", i+1, err)
+		}
+	}
+	ended, cancelEnded := context.WithCancel(bg)
+	cancelEnded()
+	if err := s.Wait(ended); err != nil {
+		t.Errorf("Wait with an ended context once everything finished = %v", err)
+	}
+	var results []audit.Result
+	for _, e := range rec.recorded() {
+		results = append(results, e.Result)
+	}
+	if !slices.Equal(results, []audit.Result{audit.ResultIntent, audit.ResultOK}) {
+		t.Errorf("records %v", results)
+	}
+}
+
+// allAnswered reports whether every connection s tracks has had its answer.
+func allAnswered(s *Server) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, answered := range s.conns {
+		if !answered {
+			return false
+		}
+	}
+	return true
+}
+
+// A stop interrupted at once (an ended ctx) must not report outcomes as
+// unconfirmed when nothing was being served: the daemon would keep its
+// locks for nothing (test-linux, 3e-6a). Repeated because the failure
+// depended on the goroutine scheduler.
+func TestWaitWithNothingPendingAndAnEndedContext(t *testing.T) {
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	for i := range 50 {
+		s := listenT(t, options(socketPath(t), root))
+		_ = s.Shutdown(ended) // nothing to cut; the error, if any, is the socket file's
+		if err := s.Wait(ended); err != nil {
+			t.Fatalf("round %d: Wait = %v with nothing pending", i+1, err)
+		}
+		s.Release()
+	}
+}
+
+// Audit 3e-6 (a-agy A3): an accept that fails for a moment (the process
+// is out of descriptors) does not end the accept loop; it retries after a
+// pause that grows, and serves again once the kernel accepts.
+func TestAcceptSurvivesATransientError(t *testing.T) {
+	path := socketPath(t)
+	opts := options(path, root)
+	c := clock.NewFake(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	opts.Clock = c
+	s, err := Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const fails = 3
+	n := 0 // read by the accept loop only
+	accept := s.acceptConn
+	s.acceptConn = func() (*net.UnixConn, error) {
+		if n++; n <= fails {
+			return nil, syscall.EMFILE
+		}
+		return accept()
+	}
+	s.Serve()
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	go func() { // one pause per failure; never returns if the loop has ended
+		for range fails {
+			c.BlockUntilTimers(1)
+			c.Advance(time.Second)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	resp, err := Call(ctx, path, api.Request{Version: api.Version, Command: api.CoreStatus.Name})
+	if err != nil || resp.Error != nil {
+		t.Fatalf("core.status after %d failed accepts: %v %+v", fails, err, resp.Error)
+	}
+}
+
+// The pause after a failed accept ends when the server shuts down: the
+// accept loop returns at once, without waiting for its timer.
+func TestShutdownEndsTheAcceptRetry(t *testing.T) {
+	opts := options(socketPath(t), root)
+	c := clock.NewFake(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	opts.Clock = c
+	s, err := Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paused := make(chan struct{})
+	var once sync.Once
+	s.acceptConn = func() (*net.UnixConn, error) {
+		once.Do(func() { close(paused) })
+		return nil, syscall.EMFILE
+	}
+	s.Serve()
+	defer s.Release()
+	select {
+	case <-paused:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the accept loop did not run")
+	}
+	ended := make(chan error, 1)
+	go func() { // the clock never moves: only the shutdown can end the pause
+		err := s.Shutdown(context.Background())
+		s.wg.Wait()
+		ended <- err
+	}()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the accept loop still waits for its retry after Shutdown")
+	}
+}
+
+// The pause after a failed accept starts at 5 ms and doubles up to 1 s; a
+// successful accept sets it back to 0, so the next failure starts again.
+func TestNextPause(t *testing.T) {
+	prev := time.Duration(0)
+	var got []time.Duration
+	for range 10 {
+		prev = nextPause(prev)
+		got = append(got, prev)
+	}
+	ms := time.Millisecond
+	want := []time.Duration{5 * ms, 10 * ms, 20 * ms, 40 * ms, 80 * ms, 160 * ms, 320 * ms, 640 * ms, time.Second, time.Second}
+	if !slices.Equal(got, want) {
+		t.Errorf("pauses %v, want %v", got, want)
+	}
+}
+
+// doneReleases is a context whose Done, the first time it is called,
+// releases the outcome and returns only once the server has finished, so
+// that both of Wait's cases are ready together.
+type doneReleases struct {
+	context.Context
+	once    sync.Once
+	release func()
+	ended   chan struct{}
+}
+
+func (c *doneReleases) Done() <-chan struct{} {
+	c.once.Do(c.release)
+	return c.ended
+}
+
+func (c *doneReleases) Err() error { return context.Canceled }
+
+// Review 3e-6a (code-review R4): an outcome that finishes while the
+// deadline ends too counts as finished; Wait's select must not pick the
+// deadline at random.
+func TestWaitPrefersFinishedOverAnEndedContext(t *testing.T) {
+	for i := range 30 {
+		path := socketPath(t)
+		opts := options(path, root, Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo})
+		rec := opts.Recorder.(*recorder)
+		rec.outcomeEntered, rec.outcomeGate = make(chan struct{}), make(chan struct{})
+		s := listenT(t, opts)
+		if resp := call(t, path, "core.reload"); resp.Error != nil {
+			t.Fatalf("core.reload: %+v", resp.Error)
+		}
+		<-rec.outcomeEntered
+		for !allAnswered(s) {
+			time.Sleep(time.Millisecond)
+		}
+		ended := make(chan struct{})
+		close(ended)
+		stop, cancel := context.WithCancel(context.Background())
+		cancel()
+		_ = s.Shutdown(stop) // returns at once; nothing to cut: the only connection is answered
+		ctx := &doneReleases{Context: context.Background(), ended: ended, release: func() {
+			close(rec.outcomeGate)
+			for !finished(s) {
+				time.Sleep(time.Millisecond)
+			}
+		}}
+		if err := s.Wait(ctx); err != nil {
+			t.Fatalf("round %d: Wait = %v after every outcome finished", i+1, err)
+		}
+	}
+}
+
+// finished reports whether s has served every connection and recorded
+// every outcome.
+func finished(s *Server) bool {
+	s.mu.Lock()
+	done := s.done
+	s.mu.Unlock()
+	select {
+	case <-done:
+		return true
+	default:
+		return false
+	}
+}
+
+// Review 3e-6a (re-review R1): an outcome refused while the server stops
+// (here the log was already broken) is lost although it has finished;
+// Wait reports it, so the stop does not look clean.
+func TestWaitReportsAnOutcomeLostWhileStopping(t *testing.T) {
+	path := socketPath(t)
+	opts := options(path, root, Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo})
+	rec := opts.Recorder.(*recorder)
+	rec.outcomeEntered, rec.outcomeGate = make(chan struct{}), make(chan struct{})
+	rec.err, rec.failOn = audit.ErrBroken, audit.ResultOK
+	s := listenT(t, opts)
+	if resp := call(t, path, "core.reload"); resp.Error != nil {
+		t.Fatalf("core.reload: %+v", resp.Error)
+	}
+	<-rec.outcomeEntered
+	stop, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = s.Shutdown(stop)
+	close(rec.outcomeGate)
+	err := s.Wait(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "could not be recorded while stopping") {
+		t.Errorf("Wait = %v, want the lost outcome reported", err)
+	}
+}
+
+// After a successful accept the pause starts again at 5 ms: a failure,
+// a success, then a failure that a 5 ms step of the clock must end.
+func TestAcceptPauseStartsAgainAfterASuccess(t *testing.T) {
+	path := socketPath(t)
+	opts := options(path, root)
+	c := clock.NewFake(time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC))
+	opts.Clock = c
+	s, err := Listen(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0 // read by the accept loop only
+	accept := s.acceptConn
+	s.acceptConn = func() (*net.UnixConn, error) {
+		if n++; n == 1 || n == 3 {
+			return nil, syscall.EMFILE
+		}
+		return accept()
+	}
+	s.Serve()
+	t.Cleanup(func() { _ = s.Close(context.Background()) })
+	go func() { // one 5 ms step per failure; a longer pause would never end
+		for range 2 {
+			c.BlockUntilTimers(1)
+			c.Advance(acceptRetryMin)
+		}
+	}()
+	for i := range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		resp, err := Call(ctx, path, api.Request{Version: api.Version, Command: api.CoreStatus.Name})
+		cancel()
+		if err != nil || resp.Error != nil {
+			t.Fatalf("call %d: %v %+v", i+1, err, resp.Error)
+		}
+	}
+}
+
+// gatedClose is a connection whose first Close closes it, signals closed
+// and returns only when gate closes; it counts every Close.
+type gatedClose struct {
+	net.Conn
+	closes atomic.Int32
+	closed chan struct{}
+	gate   chan struct{}
+}
+
+func (c *gatedClose) Close() error {
+	err := c.Conn.Close()
+	if c.closes.Add(1) == 1 {
+		close(c.closed)
+		<-c.gate
+	}
+	return err
+}
+
+// Review 3e-6a (re-review R5): a connection that serve is closing after
+// its answer is neither closed again nor reported cut by a Shutdown that
+// gives up at that moment.
+func TestShutdownDoesNotCutAConnectionBeingClosed(t *testing.T) {
+	s := listenT(t, options(socketPath(t), root))
+	client, server := net.Pipe()
+	conn := &gatedClose{Conn: server, closed: make(chan struct{}), gate: make(chan struct{})}
+	if !s.track(conn) {
+		t.Fatal("not tracked")
+	}
+	s.wg.Go(func() {
+		defer s.untrack(conn)
+		s.serve(conn, root, nil)
+	})
+	go func() { _, _ = io.WriteString(client, `{"version":1,"command":"core.status"}`+"\n") }()
+	if _, err := api.ReadResponse(client); err != nil {
+		t.Fatal(err)
+	}
+	<-conn.closed
+	stop, cancel := context.WithCancel(context.Background())
+	cancel()
+	err := s.Shutdown(stop)
+	close(conn.gate)
+	if err != nil {
+		t.Errorf("Shutdown = %v; the connection had its answer", err)
+	}
+	if n := conn.closes.Load(); n != 1 {
+		t.Errorf("the connection was closed %d times", n)
+	}
 }
