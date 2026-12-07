@@ -105,6 +105,19 @@ uses [Semantic Versioning](https://semver.org/).
 - Relative links in the shipped `README.md` and `CHANGELOG.md` now point
   to the repository on `main`, and `task lint-docs` rejects relative
   links (other than `#anchor`) in those two files.
+- `socket_mode: "0000"` was read as the default 0660; it is now refused
+  (the owner needs read and write) (Phase 3e-6b, D-110).
+- A reload no longer keeps a module's old setting when only its spelling
+  changed (`007` and `7` were taken as equal), or when an alias used as a
+  key points elsewhere.
+- `sentinelctl config show` masks an environment value that appears in a
+  shown header (User-Agent) or in the host of a channel URL.
+- The last directory of a trusted path (configuration, state, socket, CA
+  bundle, program, output file) must be owned by root or by sentineld's
+  user, like the directories before it: owned by another user, it could be
+  swapped for a link or a FIFO while sentineld opened it.
+- A configuration problem about a path no longer suggests its cleaned
+  form, which could show an environment value that the problem masks.
 
 ## [0.3.1] - 2026-11-24
 

@@ -33,14 +33,32 @@ func CheckOwnership(info fs.FileInfo, euid int) error {
 // Resolve resolves the absolute path dir like filepath.EvalSymlinks,
 // one component at a time, and applies the ancestor rule to every
 // directory it looks into: the parents of the written path, every
-// directory a symbolic link leads through, and the parents of the final
-// directory. A directory writable by group or others is accepted only with
+// directory a symbolic link leads through, and the final directory. A
+// directory writable by group or others is accepted only with
 // the sticky bit (such as /tmp), where other users cannot rename or
 // replace entries they do not own. Without these checks, whoever can write
 // one of those directories could swap a link or a directory and choose
-// what the root daemon reads or writes. The final directory itself is
-// checked by the caller, on its opened descriptor (CheckOwnership).
+// what the root daemon reads or writes. The caller still checks the final
+// directory strictly (CheckOwnership) on its opened descriptor.
 func Resolve(dir string, euid int) (string, error) {
+	return resolve(dir, euid, osLookup{})
+}
+
+// lookup is how resolve reads the file system. It isolates the directory
+// entries, so that a test can change one between two looks at it, as a
+// local user racing sentineld would (review 3e-6b, re-review R1).
+type lookup interface {
+	Lstat(name string) (fs.FileInfo, error)
+	Readlink(name string) (string, error)
+}
+
+// osLookup is the real file system.
+type osLookup struct{}
+
+func (osLookup) Lstat(name string) (fs.FileInfo, error) { return os.Lstat(name) }
+func (osLookup) Readlink(name string) (string, error)   { return os.Readlink(name) }
+
+func resolve(dir string, euid int, fsys lookup) (string, error) {
 	resolved := "/"
 	// Not cleaned: "link/.." must go back from where the link leads, not
 	// from the link's own directory (review 3b-2 R2). The loop below
@@ -55,23 +73,33 @@ func Resolve(dir string, euid int) (string, error) {
 			continue
 		case "..":
 			// Looking up ".." looks into the current directory too.
-			if err := checkParentDir(resolved, euid); err != nil {
+			if err := checkParentDir(fsys, resolved, euid); err != nil {
 				return "", err
 			}
 			resolved = filepath.Dir(resolved)
 			continue
 		}
-		if err := checkParentDir(resolved, euid); err != nil {
+		if err := checkParentDir(fsys, resolved, euid); err != nil {
 			return "", err
 		}
 		next := filepath.Join(resolved, name)
-		info, err := os.Lstat(next)
+		info, err := fsys.Lstat(next)
 		if err != nil {
 			return "", err
 		}
 		if info.Mode()&fs.ModeSymlink == 0 {
 			if !info.IsDir() {
 				return "", fmt.Errorf("%s is not a directory", next)
+			}
+			// Its owner, from this same look (F3, 3e-6b): owned by another
+			// user, it could be swapped by that user (a sticky parent stops
+			// only the others) for a link root would follow or a FIFO an
+			// open would block on. Owned by root or euid in a parent that is
+			// checked too, nobody else can replace it, so the caller's open
+			// by name finds what was checked. Its write bits stay the
+			// caller's strict check (CheckOwnership), with its message.
+			if err := checkOwner(info, euid); err != nil {
+				return "", fmt.Errorf("directory %s %w", next, err)
 			}
 			resolved = next
 			continue
@@ -82,7 +110,7 @@ func Resolve(dir string, euid int) (string, error) {
 		if links++; links > maxLinkHops {
 			return "", fmt.Errorf("more than %d symbolic links in %s", maxLinkHops, dir)
 		}
-		target, err := os.Readlink(next)
+		target, err := fsys.Readlink(next)
 		if err != nil {
 			return "", err
 		}
@@ -95,8 +123,8 @@ func Resolve(dir string, euid int) (string, error) {
 }
 
 // checkParentDir applies the ancestor rule to directory dir.
-func checkParentDir(dir string, euid int) error {
-	info, err := os.Lstat(dir)
+func checkParentDir(fsys lookup, dir string, euid int) error {
+	info, err := fsys.Lstat(dir)
 	if err != nil {
 		return err
 	}

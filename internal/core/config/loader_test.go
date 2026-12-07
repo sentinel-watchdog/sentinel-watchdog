@@ -860,3 +860,37 @@ func TestShortSecretWarnings(t *testing.T) {
 		})
 	}
 }
+
+// F4 (3e-6b): an explicit "0000" is not "unset"; it used to load as the
+// 0660 default, widening what the operator asked for. An absent or null key
+// still takes the default; a key written as an alias is the key it names.
+func TestLoadSocketModeDefault(t *testing.T) {
+	tests := []struct {
+		name string
+		doc  string
+		want FileMode // 0: refused as not granting the owner read and write
+	}{
+		{"absent", "version: 1\n", DefaultSocketMode},
+		{"null", "version: 1\ndaemon:\n  socket_mode:\n", DefaultSocketMode},
+		{"tilde", "version: 1\ndaemon: {socket_mode: ~}\n", DefaultSocketMode},
+		{"explicit", "version: 1\ndaemon: {socket_mode: \"0640\"}\n", 0o640},
+		{"explicit zero", "version: 1\ndaemon: {socket_mode: \"0000\"}\n", 0},
+		// Review 3e-6b (cr R1): the anchor's own name is a daemon key too.
+		{"zero through an alias key", "version: 1\nnotifications:\n  channels:\n    - name: &state_dir socket_mode\n      type: webhook\n      url: https://example.org/hook\ndaemon:\n  ? *state_dir\n  : \"0000\"\n", 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := load(t, map[string]string{"sentinel.yaml": tc.doc}, nil)
+			if tc.want == 0 {
+				requireProblem(t, err, "daemon.socket_mode", "must grant read and write to the owner")
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Daemon.SocketMode != tc.want {
+				t.Errorf("socket_mode = %s, want %s", cfg.Daemon.SocketMode, tc.want)
+			}
+		})
+	}
+}

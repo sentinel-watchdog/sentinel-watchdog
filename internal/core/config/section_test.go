@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -213,5 +214,79 @@ func TestScalarErrorsDoNotEchoValues(t *testing.T) {
 		if err == nil || strings.Contains(err.Error(), "Zq") {
 			t.Errorf("%q: %v", src, err)
 		}
+	}
+}
+
+// F9 (3e-6b): Equal compared generic decodes, so "007" and "7" were the
+// same value and a reload kept the old module argument.
+func TestSectionEqual(t *testing.T) {
+	tests := []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"same", "a: 1\nb: [x, y]\n", "a: 1\nb: [x, y]\n", true},
+		{"key order, quoting and layout do not count", "a: 1\nb: [x, y]\n", "b:\n  - 'x'\n  - y\na: 1\n", true},
+		{"leading zeros differ", "args: [007]\n", "args: [7]\n", false},
+		{"hex and decimal differ", "n: 0x10\n", "n: 16\n", false},
+		{"quoted number differs from a number", "n: \"7\"\n", "n: 7\n", false},
+		{"nested value differs", "a: {b: 1}\n", "a: {b: 2}\n", false},
+		{"extra key differs", "a: 1\n", "a: 1\nb: 2\n", false},
+		{"list order counts", "l: [a, b]\n", "l: [b, a]\n", false},
+		{"alias equals its target", "x: &v [1, 2]\ny: *v\n", "x: [1, 2]\ny: [1, 2]\n", true},
+		// Review 3e-6b (cr R5, cr2 R5, tst T7): keys are compared as the
+		// decoder reads them.
+		{"alias key equals its target", "x: &k foo\nm:\n  ? *k\n  : 1\n", "x: foo\nm:\n  foo: 1\n", true},
+		{"moved anchor changes an alias key", "e:\n  FIRST: &k AAA\n  SECOND: BBB\n  ? *k\n  : v\n", "e:\n  FIRST: AAA\n  SECOND: &k BBB\n  ? *k\n  : v\n", false},
+		{"quoted key differs from an integer key", "m: {\"1\": a}\n", "m: {1: a}\n", false},
+		{"non-scalar keys differ", "m:\n  ? [1, 2]\n  : a\n", "m:\n  ? [3, 4]\n  : a\n", false},
+		{"list lengths differ", "l: [a]\n", "l: [a, b]\n", false},
+		{"list and mapping differ", "v: [a]\n", "v: {a: 1}\n", false},
+		// Re-review 3e-6b R2: two keys that read the same once aliases are
+		// resolved make the mapping ambiguous: changed, whatever it holds.
+		{"key repeated through an alias", "e:\n  A: &k T\n  T: old\n  ? *k\n  : old\n", "e:\n  A: &k T\n  T: old\n  ? *k\n  : new\n", false},
+		// Re-review 3e-6b R5: a collection's tag counts like a scalar's.
+		{"sequence tags differ", "v: !old [a]\n", "v: !new [a]\n", false},
+		{"mapping tags differ", "v: !old {a: b}\n", "v: !new {a: b}\n", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := section(t, tc.a).Equal(section(t, tc.b)); got != tc.want {
+				t.Errorf("Equal = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// Review 3e-6b (spec, cr2 R5): Equal follows aliases with its own bound, as
+// yaml.v3's decoder did: a chain of aliases that doubles at each level ends
+// in time, as "changed" (the module restarts).
+func TestSectionEqualBoundsAliases(t *testing.T) {
+	var b strings.Builder
+	b.WriteString("a0: &a0 [1, 1]\n")
+	for i := 1; i <= 40; i++ {
+		fmt.Fprintf(&b, "a%d: &a%d [*a%d, *a%d]\n", i, i, i-1, i-1)
+	}
+	s := section(t, b.String())
+	done := make(chan bool, 1)
+	go func() { done <- s.Equal(s) }()
+	select {
+	case eq := <-done:
+		if eq {
+			t.Error("an alias chain past the bound compared equal; want changed")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Equal did not end")
+	}
+}
+
+// Re-review 3e-6b R3: finding a key charges the budget too, so a wide
+// mapping cannot make Equal scan far past it. The root and the three keys
+// of each side are seven charges: a budget of four ends as "changed".
+func TestComparerChargesKeys(t *testing.T) {
+	s := section(t, "a: 1\nb: 2\nc: 3\n")
+	c := comparer{budget: 4}
+	if c.equal(s.node, s.node) {
+		t.Error("compared equal past the budget")
 	}
 }

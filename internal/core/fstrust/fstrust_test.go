@@ -137,3 +137,60 @@ func TestResolveDotDotAfterLink(t *testing.T) {
 		t.Errorf("Resolve = %q, %v; want %q", got, err, b+"/right")
 	}
 }
+
+// F3 (3e-6b): the final directory is checked like every directory before
+// it. Owned by another user under a sticky parent (/tmp), it could be
+// swapped by its owner between Resolve and the open by name: for a link,
+// root would follow it; for a FIFO, the open would block.
+func TestResolveChecksTheFinalDirectory(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("needs a directory owned by a user other than the one checked for; as root, run it as another user")
+	}
+	// /tmp is root-owned (sticky); a directory made in it is ours, so with
+	// euid 0 it is "another user's".
+	dir, err := os.MkdirTemp("/tmp", "fstrust-final-")
+	if err != nil {
+		t.Skip("no /tmp:", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	if _, err := Resolve(dir, 0); err == nil || !strings.Contains(err.Error(), "is owned by uid") {
+		t.Errorf("Resolve(%s, 0) = %v, want an ownership error for the final directory", dir, err)
+	}
+	if _, err := Resolve(dir, os.Geteuid()); err != nil {
+		t.Errorf("Resolve as its owner: %v", err)
+	}
+}
+
+// swapLookup is a file system whose final entry changes after the first
+// look: a directory owned by another user, then a root-owned link, as its
+// owner could swap it while Resolve works.
+type swapLookup struct {
+	final string
+	seen  int
+}
+
+func (s *swapLookup) Lstat(name string) (fs.FileInfo, error) {
+	root := &syscall.Stat_t{Uid: 0}
+	switch name {
+	case "/", "/tmp":
+		return fakeInfo{fs.ModeDir | fs.ModeSticky | 0o777, root}, nil
+	case s.final:
+		if s.seen++; s.seen == 1 {
+			return fakeInfo{fs.ModeDir | 0o755, &syscall.Stat_t{Uid: 4242}}, nil
+		}
+		return fakeInfo{fs.ModeSymlink | 0o777, root}, nil
+	}
+	return nil, fs.ErrNotExist
+}
+
+func (s *swapLookup) Readlink(string) (string, error) { return "/etc", nil }
+
+// Re-review 3e-6b R1: type and owner of the final directory are read from
+// one look at it; a second look could see a link swapped in meanwhile.
+func TestResolveChecksTheFinalDirectoryInOneLook(t *testing.T) {
+	fsys := &swapLookup{final: "/tmp/job"}
+	if got, err := resolve("/tmp/job", 0, fsys); err == nil {
+		t.Errorf("resolve = %q, nil; want the first look's owner refused", got)
+	}
+}

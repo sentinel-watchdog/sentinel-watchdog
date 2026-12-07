@@ -60,10 +60,19 @@ func (c *Config) Redacted() *Config {
 		Events:   slices.Clone(c.Notifications.Core.Events),
 	}
 	out.Notifications.Channels = make([]Channel, len(c.Notifications.Channels))
+	// What is shown (the host, the safe headers) is masked too when it holds
+	// an environment value: the values the configuration expanded are
+	// secrets by default (F8, 3e-6b). Header values and URLs written in the
+	// file are not in this list: they are masked by the rules above, and
+	// listing them would hide the safe headers they were meant to keep.
+	env := secretForms(c.secrets)
 	for i, ch := range c.Notifications.Channels {
 		ch = ch.clone()
-		ch.URL = redact.WebhookURL(ch.URL)
+		ch.URL = redact.Text(redact.WebhookURL(ch.URL), env...)
 		ch.Headers = redact.Headers(ch.Headers)
+		for k, v := range ch.Headers {
+			ch.Headers[k] = redact.Text(v, env...)
+		}
 		out.Notifications.Channels[i] = ch
 	}
 	return out
