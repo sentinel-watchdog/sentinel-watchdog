@@ -319,7 +319,9 @@ func (v *validator) absPath(p loc, path string) bool {
 	case !filepath.IsAbs(path):
 		v.errorf(p, "%q must be an absolute path", path)
 	case filepath.Clean(path) != path:
-		v.errorf(p, "%q must be a clean path (no '..', '.', '//' or trailing '/'); use %q", path, filepath.Clean(path))
+		// The cleaned form is not suggested: it is a form of the value that
+		// redaction does not know, and the value may hold a secret (F10).
+		v.errorf(p, "%q must be a clean path (no '..', '.', '//' or trailing '/')", path)
 	case path == "/":
 		v.errorf(p, "is the root directory; name a file or directory of its own")
 	default:

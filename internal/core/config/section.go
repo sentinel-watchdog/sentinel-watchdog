@@ -60,17 +60,103 @@ func (s Section) Equal(o Section) bool {
 	if s.IsZero() || o.IsZero() {
 		return s.IsZero() == o.IsZero()
 	}
-	a, aerr := s.value()
-	b, berr := o.value()
-	return aerr == nil && berr == nil && reflect.DeepEqual(a, b)
+	c := comparer{budget: maxEqualNodes}
+	return c.equal(s.node, o.node)
 }
 
-// value decodes the section into generic values (maps, lists, scalars).
-// The loader has already bounded alias expansion (checkStructure).
-func (s Section) value() (any, error) {
-	var v any
-	err := s.node.Decode(&v)
-	return v, err
+// maxEqualNodes bounds the nodes Equal visits. Aliases are followed, and a
+// chain of aliases that doubles at each level would otherwise take
+// exponential time (checkStructure does not follow aliases; yaml.v3's
+// decoder caps them only while decoding). A file is at most 4 MiB, so
+// without such a chain the bound is never reached.
+const maxEqualNodes = 1 << 20
+
+// comparer compares two YAML nodes by what a decoder would see: kind,
+// resolved tag and the scalar's own text, so `007` and `7` differ (a
+// generic decode turned both into the integer 7: F9, 3e-6b). Aliases are
+// followed, in keys too; mapping key order does not count, list order does.
+// Past its budget, or with a key that is not a scalar, it reports the nodes
+// as different: a module restarts, which is the safe side of a reload.
+type comparer struct{ budget int }
+
+func (c *comparer) equal(a, b *yaml.Node) bool {
+	if c.budget--; c.budget < 0 {
+		return false
+	}
+	a, b = resolveAlias(a), resolveAlias(b)
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.ShortTag() != b.ShortTag() {
+		return false
+	}
+	switch a.Kind {
+	case yaml.ScalarNode:
+		return a.Value == b.Value
+	case yaml.MappingNode:
+		return c.mappingEqual(a, b)
+	default: // sequence, document
+		if len(a.Content) != len(b.Content) {
+			return false
+		}
+		for i := range a.Content {
+			if !c.equal(a.Content[i], b.Content[i]) {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// mappingEqual compares two mappings key by key, in any order. Each key is
+// read once into an index, charged to the budget. A key that is not a
+// scalar, or two keys that read the same once aliases are resolved (the
+// loader finds duplicates by their written text only), make the mapping
+// count as changed.
+func (c *comparer) mappingEqual(a, b *yaml.Node) bool {
+	if len(a.Content) != len(b.Content) {
+		return false
+	}
+	ak, ok := c.keys(a)
+	if !ok {
+		return false
+	}
+	bk, ok := c.keys(b)
+	if !ok {
+		return false
+	}
+	for k, av := range ak {
+		bv, found := bk[k]
+		if !found || !c.equal(av, bv) {
+			return false
+		}
+	}
+	return true
+}
+
+// mapKey is a mapping key as the decoder reads it.
+type mapKey struct{ tag, value string }
+
+// keys indexes the values of mapping m by their resolved keys. It reports
+// false for a key that is not a scalar, a key repeated, or the budget
+// spent.
+func (c *comparer) keys(m *yaml.Node) (map[mapKey]*yaml.Node, bool) {
+	out := make(map[mapKey]*yaml.Node, len(m.Content)/2)
+	for i := 0; i+1 < len(m.Content); i += 2 {
+		if c.budget--; c.budget < 0 {
+			return nil, false
+		}
+		k := resolveAlias(m.Content[i])
+		if k == nil || k.Kind != yaml.ScalarNode {
+			return nil, false
+		}
+		key := mapKey{k.ShortTag(), k.Value}
+		if _, dup := out[key]; dup {
+			return nil, false
+		}
+		out[key] = m.Content[i+1]
+	}
+	return out, true
 }
 
 // Has reports whether the section has the top-level key.

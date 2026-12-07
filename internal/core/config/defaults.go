@@ -31,9 +31,7 @@ const (
 func applyDefaults(c *Config) {
 	d := &c.Daemon
 	setStr(&d.Socket, DefaultSocket)
-	if d.SocketMode == 0 {
-		d.SocketMode = DefaultSocketMode
-	}
+	// SocketMode's default is set before decoding (loadCentral).
 	setStr(&d.StateDir, DefaultStateDir)
 	setStr(&d.Timezone, DefaultTimezone)
 	if d.ShutdownTimeout == 0 {

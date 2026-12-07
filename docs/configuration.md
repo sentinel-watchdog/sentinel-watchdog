@@ -175,7 +175,8 @@ EnvironmentFile=/etc/sentinel/secrets.env   # mode 0600, owner root
 `sentinelctl config show` prints a redacted view: webhook URLs
 are reduced to scheme and host and header values are masked except for
 well-known safe headers (`Content-Type`, `Accept`, `User-Agent`, …).
-Modules redact their own sections.
+An environment value that appears in the host or in a safe header is
+masked there too. Modules redact their own sections.
 
 Configuration problems never quote a value that came from an environment
 variable: it appears as `[REDACTED]` (values shorter than 4 bytes are
@@ -218,7 +219,7 @@ daemon:
 | Key | Default | Validation / notes |
 |---|---|---|
 | `socket` | `/run/sentinel/sentinel.sock` | absolute, clean, not `/`, ≤ 107 bytes; its lock `<socket>.lock` must give group and others no permission (sentineld refuses to start otherwise: `chmod 600` it) |
-| `socket_mode` | `"0660"` | owner must have read/write; world-writable rejected |
+| `socket_mode` | `"0660"` (when absent or null) | owner must have read/write, so `"0000"` is rejected; world-writable rejected |
 | `socket_group` | (none) | group allowed to connect: grants the `read` tier (ADR-0012) |
 | `state_dir` | `/var/lib/sentinel` | absolute, clean, not `/`; core and module state files, the audit log (`audit.jsonl`, `audit_head.json`, D-077) and the lock `sentineld.lock` (one daemon per state directory, D-092) live below it |
 | `timezone` | `Local` | IANA name; the time zone database is embedded. Cron jobs that set no `timezone` schedule in it |

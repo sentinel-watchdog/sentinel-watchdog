@@ -164,7 +164,10 @@ func (l *loader) loadCentral(root *os.Root, cfg *Config) (map[string]ModuleConfi
 	}
 	cfg.Files = append(cfg.Files, main)
 
-	var central centralDoc
+	// The socket mode's default is set before decoding, not after: "0000"
+	// is a mode the decoder writes, and only an absent or null key keeps
+	// the default (F4, 3e-6b).
+	central := centralDoc{Daemon: Daemon{SocketMode: DefaultSocketMode}}
 	if err := doc.section("version").Decode(&central); err != nil {
 		l.errs = append(l.errs, ProblemsOf(err, main, "")...)
 		return nil, false

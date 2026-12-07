@@ -50,7 +50,7 @@ func TestValidatorPathsAndURLs(t *testing.T) {
 		{"empty path", func(v *validator) { v.absPath(loc{path: "p"}, "") }, "is required"},
 		{"NUL in path", func(v *validator) { v.absPath(loc{path: "p"}, "/var/\x00x") }, "NUL byte"},
 		{"relative path", func(v *validator) { v.absPath(loc{path: "p"}, "var/lib") }, "absolute path"},
-		{"unclean path", func(v *validator) { v.absPath(loc{path: "p"}, "/var/lib/../x") }, `use "/var/x"`},
+		{"unclean path", func(v *validator) { v.absPath(loc{path: "p"}, "/var/lib/../x") }, "must be a clean path"},
 		{"https URL", func(v *validator) { v.httpURL(loc{path: "u"}, "https://hooks.example.org/x") }, ""},
 		{"unparseable URL", func(v *validator) { v.httpURL(loc{path: "u"}, "https://exa mple.org:x/s3cret") }, "is not a valid URL"},
 		{"other scheme", func(v *validator) { v.httpURL(loc{path: "u"}, "ftp://example.org") }, "scheme must be http or https"},

@@ -74,3 +74,36 @@ func TestRedactTextQuotedAndOverlappingSecrets(t *testing.T) {
 		})
 	}
 }
+
+// F8 (3e-6b): a header that is safe to show, and the host of a URL, are
+// still masked when they hold an environment value the configuration
+// expanded (a secret by default).
+func TestRedactedMasksKnownSecretsInShownParts(t *testing.T) {
+	cfg := mustLoad(t, map[string]string{"sentinel.yaml": `version: 1
+notifications:
+  channels:
+    - name: w
+      type: webhook
+      url: https://${TOKEN}.hooks.example.org/x
+      headers: {User-Agent: "sentinel/${TOKEN}", Accept: "application/json"}
+`}, map[string]string{"TOKEN": "env-token-123"})
+	shown := fmt.Sprintf("%+v", cfg.Redacted().Notifications.Channels)
+	if strings.Contains(shown, "env-token-123") {
+		t.Errorf("secret shown: %s", shown)
+	}
+	if got := cfg.Redacted().Notifications.Channels[0].Headers["Accept"]; got != "application/json" {
+		t.Errorf("a safe header lost its value: %q", got)
+	}
+}
+
+// F10 (3e-6b, review cr R7, spec S3): a path problem does not quote a form
+// of the path that redaction does not know: the cleaned path of a value
+// from the environment holds the secret too.
+func TestPathProblemsDoNotEchoACleanedSecret(t *testing.T) {
+	_, err := load(t, map[string]string{"sentinel.yaml": "version: 1\ndaemon:\n  state_dir: ${STATE_DIR}\n"},
+		map[string]string{"STATE_DIR": "/var/lib/private-path-marker/"})
+	requireProblem(t, err, "daemon.state_dir", "clean path")
+	if strings.Contains(err.Error(), "private-path-marker") {
+		t.Errorf("secret in the problem: %v", err)
+	}
+}

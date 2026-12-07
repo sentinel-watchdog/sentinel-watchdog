@@ -240,7 +240,9 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   documentation pass, v0.4.0 (preview); five PRs after the audit (D-109):
   - [x] 3e-6a socket and audit: reading the audit cannot delay an
     outcome, outcomes waited for at shutdown (B-063)
-  - [ ] 3e-6b files and configuration
+  - [x] 3e-6b files and configuration: the final directory's owner
+    checked, `socket_mode: "0000"`, `config show` masking, `Section.Equal`,
+    no cleaned secret path in problems
   - [ ] 3e-6c supervisor and executor
   - [ ] 3e-6d packages and release
   - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade
