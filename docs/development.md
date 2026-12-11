@@ -27,7 +27,7 @@ turned into tests, AI agents, when a human must review) is in
 | Docker (local or remote engine) | any recent | `task test-linux`, `task dev-shell`, the dev container, `task test-package-scripts`, `task package-verify`, `task package-lint` |
 | [uv](https://docs.astral.sh/uv/) | any recent | `task lint-actions` (runs zizmor with `uvx`) |
 | [gh](https://cli.github.com) | any recent | `task labels`, pull requests |
-| [Vagrant](https://www.vagrantup.com) with VirtualBox | any recent | `task vm`, `task vm-ssh-config` (the VM matrix) |
+| [OpenTofu](https://opentofu.org) and [Incus](https://linuxcontainers.org/incus/) | OpenTofu 1.10 or later, Incus 6.0 or later, on a Linux amd64 host: this machine or one reached over ssh | `task vm-up`, `task vm-down` (the VM matrix); the provider `lxc/incus` is pinned in `tests/vm/.terraform.lock.hcl` |
 | `jq`, `file`, `shasum` | any recent | `task snapshot` (its `snapshot-verify` step) |
 | [ShellCheck](https://www.shellcheck.net) | v0.11.0, downloaded once by `task lint-shell` into `bin/tools` and checked against its SHA-256 (needs `curl`); an installed copy is not used, in the dev container either | `task lint-shell`, so `task check`; shfmt is pinned and run with `go run` |
 
@@ -56,8 +56,8 @@ turned into tests, AI agents, when a human must review) is in
 | `task fmt` | Format code (gofmt and goimports) |
 | `task labels` | Create or update the GitHub labels |
 | `task dev-shell` | Interactive shell in the dev container (Linux, Go, task, golangci-lint) with a copy of the working tree |
-| `task vm -- <vagrant args>`, `task vm-ssh-config -- <vms>` | The VM matrix of `tests/vm/Vagrantfile` (D-085), with Vagrant's state and the `ssh_config` in `SENTINEL_VM_DIR` (default `~/.cache/sentinel-watchdog/vm`), never in the repository |
-| `task test-vm HOST=… [SSH_CONFIG=…]` | Root integration tests (`tests/integration/…`, tag `integration`) on a disposable Linux VM over SSH: cross-compiled `go test -c` binaries copied to a temporary directory and run with `sudo`; the VM needs no Go toolchain (D-056). `SSH_CONFIG` names an ssh_config for VMs behind a jump host (for example Vagrant VMs reached with `ProxyCommand ssh <host> -W %h:%p`). Never run it on a shared or production host |
+| `task vm-up VMS="…" [VM_HOST=…]`, `task vm-down [VMS="…"] [VM_HOST=…]` | Start or remove VMs of the matrix in `tests/vm/` (D-111) with Incus and OpenTofu, on this Linux machine or on `VM_HOST` over ssh; the key, the `ssh_config` and the OpenTofu state stay in `SENTINEL_VM_DIR` (default `~/.cache/sentinel-watchdog/vm`), never in the repository |
+| `task test-vm HOST=… [SSH_CONFIG=…]` | Root integration tests (`tests/integration/…`, tag `integration`) on a disposable Linux VM over SSH: cross-compiled `go test -c` binaries copied to a temporary directory and run with `sudo`; the VM needs no Go toolchain (D-056). `SSH_CONFIG` names an ssh_config for VMs behind a jump host (for example VMs reached with `ProxyCommand ssh <host> -W %h:%p`). Never run it on a shared or production host |
 
 `task --list` shows the others: the steps of `task check` (`fmt-check`,
 `tidy-check`, `vet`, `lint`, `test`, `test-race`, `build`), `tidy`,
@@ -132,24 +132,56 @@ The checks to run before a pull request are in step 4 of
 | Unit | everywhere (`go test ./...`) | nothing: no root, no systemd, no network |
 | Linux unit | `task test-linux`, CI on amd64 and arm64 runners | Docker locally |
 | Integration | `tests/integration/<area>/`, build tag `integration` (and `linux`) | real software, root; a suite fails, never skips, without root |
-| VMs | `task test-vm HOST=… [SSH_CONFIG=…]` on the ten VMs of D-085 and D-093 (`tests/vm/Vagrantfile`): Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, Rocky 8, 9 and 10, openSUSE Leap 15, and Alpine 3.22 (no systemd) | Vagrant with VirtualBox, or any SSH host with `sudo`; every privileged change, on all ten |
+| VMs | `task test-vm HOST=… [SSH_CONFIG=…]` on the nine VMs of D-085, D-093 and D-111 (`tests/vm/`): Debian 12 and 13, Ubuntu 22.04, 24.04 and 26.04, Rocky 9 and 10, openSUSE Leap 16.0, and Alpine 3.22 (no systemd); Rocky 8 has no VM for now ([B-090](backlog.md#deferred-findings-and-follow-ups)) | Incus and OpenTofu on a Linux host, or any disposable VM reachable over SSH with `sudo` (below); every privileged change, on all nine |
 
-`task vm` runs `vagrant` on `tests/vm/Vagrantfile` with its state outside
-the repository, in `SENTINEL_VM_DIR` (default
-`~/.cache/sentinel-watchdog/vm`), where `task vm-ssh-config` also writes
-the `ssh_config`:
+`tests/vm/` defines the matrix (D-111): one VM per distribution, from the
+distribution's cloud image on `images:` with its own kernel, 2 vCPU, 2 GiB
+of memory and a 20 GiB disk, on a NAT bridge. NAT hides the VMs, it does
+not isolate them: a machine with a route to the bridge through the host
+reaches them if the host's firewall forwards, and Incus routes between its
+own bridges on the host, so use a host where that is acceptable. `task vm-up` copies
+the definition and a throwaway public key to that host (this machine, or `VM_HOST` over ssh), runs OpenTofu
+there, and writes an `ssh_config` for the VMs:
 
 ```sh
-task vm -- up debian13 rocky9                  # names from tests/vm/Vagrantfile
-task vm-ssh-config -- debian13 rocky9
-task test-vm HOST=debian13 SSH_CONFIG=$HOME/.cache/sentinel-watchdog/vm/ssh_config
-task vm -- destroy -f                          # when done
+task vm-up VMS="debian13 rocky9" VM_HOST=<incus host>   # VM_HOST empty: this machine
+task test-vm HOST=rocky9 SSH_CONFIG=$HOME/.cache/sentinel-watchdog/vm/hosts/<incus host>/ssh_config
+task vm-down VMS=rocky9 VM_HOST=<incus host>             # without VMS: all of them
 ```
 
-VMs elsewhere (another host, a cloud) work the same way with an
-`ssh_config` of your own, kept outside the repository, whose host names
-reach them, for example through a jump host
-(`ProxyCommand ssh <jump> -W %h:%p`).
+- `vm-up` adds to the VMs already running (the OpenTofu state on the host
+  says which) and checks only the ones it names; `vm-down` removes the
+  ones it names, or all of them with the project `sentinel-vm` and the
+  network `sentinelvm0` when it names none. Nothing else on the host is
+  touched. `SENTINEL_VM_DIR` must be an absolute path outside the
+  repository.
+- The host's user must be in the group `incus-admin`, and Rocky 10 needs
+  an x86-64-v3 CPU there. A host whose storage pool is not called
+  `default`, or whose networks use `10.231.66.0/24`, sets `storage_pool`
+  or `network_cidr` in `~/.cache/sentinel-watchdog/vm/state/local.auto.tfvars`
+  on that host.
+- The VMs keep the distribution's security settings, checked by `vm-up`:
+  SELinux enforcing on Rocky (the images ship it disabled, so `vm-up`
+  relabels and reboots them once; a small module, `tests/vm/sentinel_vm_agent.te`,
+  lets the Incus agent keep its socket), AppArmor on Debian and Ubuntu.
+  `vm-up` also checks login, `sudo` and `scp` as `vmtest` (not `sentinel`, which
+  `task test-package` must see the packages create), and prints each VM's
+  kernel and image.
+- The SSH host keys come from the VMs through Incus, not from the network,
+  and `ssh_config` checks them strictly. With `VM_HOST`, the VMs are
+  reached through `ProxyCommand ssh -W %h:%p <VM_HOST>`, so your own ssh
+  settings for that host apply. Images are not pinned: two runs can get
+  different packages. A VM keeps the key it was created with: after
+  deleting `SENTINEL_VM_DIR/id_ed25519`, recreate the VMs (`vm-down`,
+  then `vm-up`).
+
+Other VMs (another hypervisor, a cloud) work too with an `ssh_config` of
+your own, kept outside the repository, if each one runs a distribution
+of the matrix from its own image and kernel, keeps those security
+settings, has a user with an SSH key and `sudo` without a password,
+shares nothing with your machine and is destroyed after the tests:
+`task test-vm` runs as root and may leave processes, units and files
+behind.
 
 The supervisor's end-to-end tests (`tests/integration/supervisor/units_test.go`,
 D-101) install throwaway units under `/run/systemd/system`, which the

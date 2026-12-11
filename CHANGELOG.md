@@ -67,6 +67,12 @@ uses [Semantic Versioning](https://semver.org/).
 - `sentinelctl` (and any client of `pkg/api`) ignores members it does not
   know in a response, so it keeps working with a later 1.x `sentineld`;
   an error response without a `code` is refused. Requests stay strict.
+- The VM matrix of `task test-vm` runs on Incus: `tests/vm/` defines it
+  with OpenTofu and cloud-init, and `task vm-up` and `task vm-down` start
+  and remove its VMs on a Linux machine or on a host reached over ssh. The
+  Vagrantfile and the tasks `vm` and `vm-ssh-config` are removed, and
+  openSUSE Leap 16.0 replaces Leap 15; Rocky 8 has no VM for now, as its
+  boot loader does not start on Incus (D-111).
 
 ### Fixed
 
