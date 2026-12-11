@@ -56,7 +56,7 @@ turned into tests, AI agents, when a human must review) is in
 | `task fmt` | Format code (gofmt and goimports) |
 | `task labels` | Create or update the GitHub labels |
 | `task dev-shell` | Interactive shell in the dev container (Linux, Go, task, golangci-lint) with a copy of the working tree |
-| `task vm-up VMS="…" [VM_HOST=…]`, `task vm-down [VMS="…"] [VM_HOST=…]` | Start or remove VMs of the matrix in `tests/vm/` (D-111) with Incus and OpenTofu, on this Linux machine or on `VM_HOST` over ssh; the key, the `ssh_config` and the OpenTofu state stay in `SENTINEL_VM_DIR` (default `~/.cache/sentinel-watchdog/vm`), never in the repository |
+| `task vm-up VMS="…" [VM_HOST=…]`, `task vm-down [VMS="…"] [VM_HOST=…]` | Start or remove VMs of the matrix in `tests/vm/` (D-111) with Incus and OpenTofu, on this Linux machine or on `VM_HOST` over ssh; the key and the `ssh_config` stay in `SENTINEL_VM_DIR` (default `~/.cache/sentinel-watchdog/vm`), the OpenTofu state in `state/` under the VM host's `SENTINEL_VM_DIR` (on a remote host its default; on this machine yours), never in the repository |
 | `task test-vm HOST=… [SSH_CONFIG=…]` | Root integration tests (`tests/integration/…`, tag `integration`) on a disposable Linux VM over SSH: cross-compiled `go test -c` binaries copied to a temporary directory and run with `sudo`; the VM needs no Go toolchain (D-056). `SSH_CONFIG` names an ssh_config for VMs behind a jump host (for example VMs reached with `ProxyCommand ssh <host> -W %h:%p`). Never run it on a shared or production host |
 
 `task --list` shows the others: the steps of `task check` (`fmt-check`,

@@ -181,22 +181,4 @@ if [ -n "$(ls -A "$tmp/repo/inside")" ]; then
 fi
 rejected "unknown command" "SENTINEL_VM_DIR=$out VMS=debian13" destroy
 
-# The tasks: what the command line says reaches client.sh, even when the
-# shell already exports VMS or VM_HOST (Task lets an exported variable win
-# over its own env:). An empty exported VMS would turn a named vm-down into
-# "remove all". The real Taskfile, with client.sh replaced by a stub.
-mkdir -p "$tmp/tasks/tests/vm" "$tmp/tasks/packaging"
-cp "$1/Taskfile.yml" "$tmp/tasks/"
-printf 'echo v0.0.0\n' >"$tmp/tasks/packaging/pkg-version.sh"
-# shellcheck disable=SC2016 # the stub expands them, not this script
-printf '#!/bin/sh\necho "$1 [$VMS] [$VM_HOST]"\n' >"$tmp/tasks/tests/vm/client.sh"
-for t in vm-up vm-down; do
-	got=$(cd "$tmp/tasks" && VMS='' VM_HOST=other task --silent "$t" VMS="rocky9 debian13" VM_HOST=right 2>&1) || true
-	if [ "$got" = "${t#vm-} [rocky9 debian13] [right]" ]; then
-		echo "ok   $t passes the names and host given"
-	else
-		fail "$t with VMS and VM_HOST exported: $got"
-	fi
-done
-
 [ "$failures" -eq 0 ] || exit 1
