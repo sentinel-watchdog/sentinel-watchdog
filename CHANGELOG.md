@@ -125,6 +125,14 @@ uses [Semantic Versioning](https://semver.org/).
 - A configuration problem about a path no longer suggests its cleaned
   form, which could show an environment value that the problem masks.
 
+### Security
+
+- Built with Go 1.27.5, which fixes four vulnerabilities of the standard
+  library that `govulncheck` finds reachable: GO-2026-7038
+  (`encoding/json`), GO-2026-7049 and GO-2026-7051 (`net/http`),
+  GO-2026-7052 (`net/http/httputil`, `net/http/internal/http2`); `go.mod`
+  now names the exact Go release (D-112).
+
 ## [0.3.1] - 2026-11-24
 
 Preview: packaging and the release pipeline (Phase 3d). The first release

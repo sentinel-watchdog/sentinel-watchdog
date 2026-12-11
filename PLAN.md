@@ -60,7 +60,7 @@ core (ADR-0015).
 
 | Topic | Decision |
 |---|---|
-| Language | Go, minimum 1.27 |
+| Language | Go, minimum 1.27.5 (D-112) |
 | License | Apache License 2.0 |
 | Name | Sentinel Watchdog ("Sentinel" in prose); module `github.com/sentinel-watchdog/sentinel-watchdog`; binaries `sentineld`, `sentinelctl`; package `sentinel-watchdog`; paths `/etc/sentinel`, `/var/lib/sentinel`, `/run/sentinel` (D-057) |
 | Architecture | Modular monolith (ADR-0001): `internal/core`, `internal/platform`, `internal/modules/<name>`; modules never import each other; explicit registry, no `init()` registration (ADR-0015) |
