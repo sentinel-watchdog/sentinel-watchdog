@@ -167,6 +167,13 @@ task vm-down VMS=rocky9 VM_HOST=<incus host>             # without VMS: all of t
   `vm-up` also checks login, `sudo` and `scp` as `vmtest` (not `sentinel`, which
   `task test-package` must see the packages create), and prints each VM's
   kernel and image.
+- Rocky 10 boots with `clearcpuid=user_shstk`, added by `vm-up` to the
+  `grub.cfg` of its EFI partition with one more reboot: without it, Rocky
+  10 VMs on an AMD host with kernel 7.0 crashed every hour or two, every
+  process faulting at once on shadow-stack accesses
+  ([B-091](backlog.md#deferred-findings-and-follow-ups)). The argument
+  hides user shadow stack (a CPU feature Sentinel does not use) from that
+  VM's kernel only; the other VMs keep it.
 - The SSH host keys come from the VMs through Incus, not from the network,
   and `ssh_config` checks them strictly. With `VM_HOST`, the VMs are
   reached through `ProxyCommand ssh -W %h:%p <VM_HOST>`, so your own ssh

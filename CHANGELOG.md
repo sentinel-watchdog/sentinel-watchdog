@@ -76,6 +76,9 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The Rocky 10 VM of the matrix boots with `clearcpuid=user_shstk`, added
+  by `task vm-up`: without it, it crashed every hour or two on an AMD host
+  (B-091).
 - `task test-vm` and `task test-package` use the `HOST` and `SSH_CONFIG`
   given on the command line even when the shell already exports them;
   before, an exported `HOST` won over the command line and sent the root
