@@ -96,11 +96,41 @@ selinux_on() {
 	[ "$(vm_exec "$1" getenforce)" = Enforcing ] || die "$1: SELinux is not enforcing"
 }
 
+# shstk_booted <vm>: the VM's kernel booted with clearcpuid=user_shstk.
+shstk_booted() {
+	vm_exec "$1" grep -Eq '(^| )clearcpuid=user_shstk( |$)' /proc/cmdline
+}
+
+# shstk_off <vm>: a Rocky 10 VM boots without user shadow stack (B-091).
+# On an AMD host with kernel 7.0, every process of a Rocky 10 VM faulted
+# at once on shadow-stack accesses, with the same pointer, within minutes
+# to hours of boot, though none uses a shadow stack; with
+# clearcpuid=user_shstk the guest kernel does not support user shadow
+# stack, and the VMs ran without a fault. The image boots from a fixed
+# grub.cfg on the EFI partition (no boot loader entries grubby could
+# change), so the argument goes on each of its kernel lines that lacks it,
+# synced before the restart. check_vm calls it after selinux_on: a reboot
+# before the relabel freezes systemd on SELinux denials.
+shstk_off() {
+	shstk_booted "$1" && return 0
+	echo "$1: user shadow stack off (reboot)" >&2
+	# shellcheck disable=SC2016 # expanded by the shell in the VM
+	vm_exec "$1" sh -c 'set -e; for f in /boot/efi/EFI/*/grub.cfg; do grep -q "^[[:space:]]*linux[a-z]*[[:space:]]" "$f"; sed -i "/clearcpuid=user_shstk/!s/^\([[:space:]]*linux[a-z]*[[:space:]].*\)$/\1 clearcpuid=user_shstk/" "$f"; done; sync' \
+		|| die "$1: cannot add clearcpuid=user_shstk to grub.cfg"
+	incus restart "local:$1" --project "$PROJECT" >&2
+	wait_agent "$1"
+	shstk_booted "$1" || die "$1: clearcpuid=user_shstk not on the kernel command line"
+}
+
 # check_vm <vm>: a new VM is ready for task test-vm and task test-package.
 check_vm() {
 	wait_agent "$1"
 	vm_exec "$1" cloud-init status --wait >/dev/null || die "$1: cloud-init failed"
 	case $1 in
+		rocky10*)
+			selinux_on "$1"
+			shstk_off "$1"
+			;;
 		rocky*) selinux_on "$1" ;;
 		debian* | ubuntu*)
 			[ "$(vm_exec "$1" cat /sys/module/apparmor/parameters/enabled)" = Y ] || die "$1: AppArmor is not enabled"

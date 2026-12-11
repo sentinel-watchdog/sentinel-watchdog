@@ -46,10 +46,18 @@ case \$1 in
 			"cat /sys/module/apparmor/parameters/enabled") echo Y ;;
 			"cat /etc/ssh/ssh_host_ed25519_key.pub") echo "ssh-ed25519 KEY\$vm root@\$vm" ;;
 			"semodule -l") echo sentinel_vm_agent ;;
+			# The kernel command line has clearcpuid=user_shstk once a
+			# restart has booted it, unless the test says the edit is lost.
+			"grep -Eq (^| )clearcpuid=user_shstk( |\$) /proc/cmdline")
+				[ -e "$tmp/cleared" ] || exit 1
+				;;
 		esac
 		;;
 	list) cat "$tmp/addresses" ;;
-	restart) echo "restart \$2" >>"$tmp/log" ;;
+	restart)
+		echo "restart \$2" >>"$tmp/log"
+		[ -e "$tmp/edit_lost" ] || : >"$tmp/cleared"
+		;;
 	config) echo abcdef0123456789 ;;
 esac
 EOF
@@ -63,13 +71,16 @@ cat >"$tmp/addresses" <<'EOF'
 alpine322,"10.0.0.9 (eth0)"
 debian13,"10.0.0.13 (enp5s0)"
 rocky9,"10.0.0.19 (eth0)"
+rocky10,"10.0.0.20 (eth0)"
 EOF
 
 # run <state list> <vm.sh arguments>...: run vm.sh with the state holding
-# these instances ("" for no state file) and the files named in $LEFTOVER
+# these instances ("" for no state file), the files named in $LEFTOVER,
+# rocky10 already booted with clearcpuid when $CLEARED is set,
 # left by an older definition; output in $tmp/out, status in $status.
 run() {
-	rm -rf "$tmp/vmdir" "$tmp/log"
+	rm -rf "$tmp/vmdir" "$tmp/log" "$tmp/cleared"
+	[ -z "${CLEARED:-}" ] || : >"$tmp/cleared"
 	mkdir -p "$tmp/vmdir/state"
 	for f in ${LEFTOVER:-}; do
 		: >"$tmp/vmdir/state/$f"
@@ -132,6 +143,7 @@ expect "after a failed up, down of another VM destroys nothing" 'destroy' '!'
 # A file of an older definition (or one added by hand) would still be
 # part of the module OpenTofu applies; the settings file stays.
 LEFTOVER="outputs.tf extra.tf.json extra.tofu local.auto.tfvars" run "debian13" up "$tmp/src" debian13
+unset LEFTOVER
 for f in outputs.tf extra.tf.json extra.tofu; do
 	if [ -e "$tmp/vmdir/state/$f" ]; then fail "leftover $f kept"; else echo "ok   leftover $f removed"; fi
 done
@@ -151,6 +163,33 @@ if [ "$status" -eq 0 ] && [ "$(cat "$tmp/out")" = "vm debian13 10.0.0.13 ssh-ed2
 	echo "ok   up leaves out a survivor that does not answer"
 else
 	fail "broken survivor on up: status $status, out $(cat "$tmp/out")"
+fi
+
+# Rocky 10 boots without user shadow stack (B-091): the argument goes into
+# the EFI grub.cfg, then a restart, then a check that the kernel has it.
+run "" up "$tmp/src" rocky10
+if [ "$status" -eq 0 ]; then echo "ok   up rocky10 succeeds"; else fail "up rocky10: status $status: $(cat "$tmp/err")"; fi
+expect "up rocky10 writes clearcpuid into grub.cfg" 'exec rocky10 sh -c .*grub.cfg.*clearcpuid=user_shstk.*sync'
+expect "up rocky10 restarts it" 'restart local:rocky10'
+# Its reboot comes after selinux_on: before the relabel, systemd freezes.
+if awk '/^exec rocky10 getenforce$/ && !se { se = NR } /^exec rocky10 sh -c .*grub\.cfg/ && !ed { ed = NR } END { exit !(se && ed && se < ed) }' "$tmp/log"; then
+	echo "ok   up rocky10 sets up SELinux before the grub.cfg edit"
+else
+	fail "up rocky10 edits grub.cfg before SELinux: $(cat "$tmp/log")"
+fi
+run "" up "$tmp/src" rocky9
+expect "up rocky9 leaves its boot alone" 'clearcpuid' '!'
+CLEARED=1 run "" up "$tmp/src" rocky10
+unset CLEARED # an assignment before a function call outlives the call
+expect "up rocky10 booted with clearcpuid edits nothing" 'grub.cfg' '!'
+expect "up rocky10 booted with clearcpuid restarts nothing" 'restart' '!'
+: >"$tmp/edit_lost"
+run "" up "$tmp/src" rocky10
+rm -f "$tmp/edit_lost"
+if [ "$status" -eq 1 ] && grep -q 'clearcpuid=user_shstk not on the kernel command line' "$tmp/err"; then
+	echo "ok   a lost grub.cfg edit fails"
+else
+	fail "lost grub.cfg edit: status $status"
 fi
 
 run "" up "$tmp/src" ubuntu24
