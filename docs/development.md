@@ -21,7 +21,7 @@ turned into tests, AI agents, when a human must review) is in
 
 | Tool | Version | Used for |
 |---|---|---|
-| Go | 1.27 (from `go.mod`) | everything |
+| Go | 1.27.5 or later (the `go` line of `go.mod`, D-112) | everything |
 | [Task](https://taskfile.dev) | v3 | task runner (`Taskfile.yml`) |
 | [golangci-lint](https://golangci-lint.run) | v2.15.0, run by `task lint` and `task fmt` with `go run` (CI uses golangci-lint-action at the same version); an installed copy is only for editors | lint and import formatting |
 | Docker (local or remote engine) | any recent | `task test-linux`, `task dev-shell`, the dev container, `task test-package-scripts`, `task package-verify`, `task package-lint` |
@@ -314,10 +314,19 @@ pattern, where it is used and why.
 
 ### Phase 1: the Go toolchain
 
-- `go 1.27` in [go.mod](../go.mod) is the minimum language version. CI
-  installs the matching toolchain with `go-version-file: go.mod` and sets
-  `GOTOOLCHAIN=local` ([ci.yml](../.github/workflows/ci.yml)), so a build
-  never downloads a different Go.
+- `go 1.27.5` in [go.mod](../go.mod) is the minimum Go release, patch
+  included (D-112). CI installs exactly that release with
+  `go-version-file: go.mod` and sets `GOTOOLCHAIN=local`
+  ([ci.yml](../.github/workflows/ci.yml)), so a build never downloads a
+  different Go. A local Go that is older downloads that release (the
+  default `GOTOOLCHAIN=auto`) or, with `GOTOOLCHAIN=local`, refuses to
+  build. A Go
+  security release is taken by raising that line in its own PR; a
+  `toolchain` line would not work, because `setup-go` ignores it when
+  `GOTOOLCHAIN=local` is set. The `golang:1.27` and `golang:1.27-alpine`
+  images of `task test-linux` and the dev container follow the latest 1.27
+  release: after a raise, pull both again on the Docker context you use,
+  and rebuild the dev container.
 - `go mod tidy -diff` (`task tidy-check`, CI `lint`) fails when
   `go.mod`/`go.sum` do not match the imports, without changing files: a
   cheap guard against forgotten or stale dependencies.

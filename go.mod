@@ -1,6 +1,6 @@
 module github.com/sentinel-watchdog/sentinel-watchdog
 
-go 1.27
+go 1.27.5
 
 require (
 	github.com/godbus/dbus/v5 v5.2.4

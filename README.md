@@ -145,7 +145,7 @@ with a clear message instead of being ignored. Full rules:
 
 - Linux: RHEL 8+ and compatibles (Rocky, Alma), Debian 12+, Ubuntu 22.04+ (systemd), Alpine Linux (OpenRC);
   amd64 or arm64.
-- Building: Go **1.27+**, [Task](https://taskfile.dev) v3,
+- Building: Go **1.27.5+** (the `go` line of `go.mod`), [Task](https://taskfile.dev) v3,
   [golangci-lint](https://golangci-lint.run) v2 for linting.
 
 Binaries are built with `CGO_ENABLED=0` and embed the time zone database.
