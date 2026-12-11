@@ -182,18 +182,22 @@ tasks:
     desc: Run the root integration tests (tests/integration, build tag integration) on a disposable Linux VM over SSH, HOST=<ssh host> [SSH_CONFIG=<file>] (D-056); the VM needs no Go toolchain, only sudo
     requires:
       vars: [HOST]
-    env:
-      HOST: "{{.HOST}}"
-      # An ssh_config for VMs behind a jump host, instead of ~/.ssh/config.
-      SSH_CONFIG: "{{.SSH_CONFIG}}"
     cmds:
       - |
         set -eu
-        case "$HOST" in -*|*[!A-Za-z0-9._@-]*) echo "test-vm: HOST must be an ssh host name" >&2; exit 2;; esac
+        # Assignments, not env: (an exported HOST or SSH_CONFIG would win
+        # over env: and send the root tests to another machine), quoted so
+        # no shell parses them. SSH_CONFIG: an ssh_config for VMs behind a
+        # jump host, instead of ~/.ssh/config.
+        HOST={{.HOST | default "" | shellQuote}}
+        SSH_CONFIG={{.SSH_CONFIG | default "" | shellQuote}}
+        case "$HOST" in ''|-*|*[!A-Za-z0-9._@-]*) echo "test-vm: HOST must be an ssh host name" >&2; exit 2;; esac
         if [ -n "${SSH_CONFIG:-}" ]; then
           case "$SSH_CONFIG" in *[!A-Za-z0-9._/-]*) echo "test-vm: SSH_CONFIG must be a plain path" >&2; exit 2;; esac
           set -- -F "$SSH_CONFIG"
         fi
+        # As env: did: an ssh_config of yours may read them.
+        export HOST SSH_CONFIG
         case "$(ssh "$@" -- "$HOST" uname -m)" in
           x86_64) arch=amd64 ;;
           aarch64|arm64) arch=arm64 ;;
@@ -405,18 +409,19 @@ tasks:
     desc: Run tests/packaging/lifecycle.sh on a disposable VM over SSH, HOST=<ssh host> [SSH_CONFIG=<file>], with the pair from package-pair; the VM's package manager picks deb, rpm or apk. It installs and removes packages and deletes /etc/sentinel and /var/lib/sentinel there, so it needs SENTINEL_DISPOSABLE_HOST=1 in your environment
     requires:
       vars: [HOST]
-    env:
-      HOST: "{{.HOST}}"
-      SSH_CONFIG: "{{.SSH_CONFIG}}"
     cmds:
       - |
         set -eu
+        # As in test-vm: an exported HOST must not win over the command line.
+        HOST={{.HOST | default "" | shellQuote}}
+        SSH_CONFIG={{.SSH_CONFIG | default "" | shellQuote}}
         [ "${SENTINEL_DISPOSABLE_HOST:-}" = 1 ] || { echo "test-package: deletes Sentinel's state on HOST; set SENTINEL_DISPOSABLE_HOST=1 to say it is a disposable VM" >&2; exit 2; }
-        case "$HOST" in -*|*[!A-Za-z0-9._@-]*) echo "test-package: HOST must be an ssh host name" >&2; exit 2;; esac
+        case "$HOST" in ''|-*|*[!A-Za-z0-9._@-]*) echo "test-package: HOST must be an ssh host name" >&2; exit 2;; esac
         if [ -n "${SSH_CONFIG:-}" ]; then
           case "$SSH_CONFIG" in *[!A-Za-z0-9._/-]*) echo "test-package: SSH_CONFIG must be a plain path" >&2; exit 2;; esac
           set -- -F "$SSH_CONFIG"
         fi
+        export HOST SSH_CONFIG
         rsh() { ssh "$@"; }
         [ -z "${SSH_CONFIG:-}" ] || rsh() { ssh -F "$SSH_CONFIG" "$@"; }
         arch=$(rsh -- "$HOST" uname -m)
@@ -564,7 +569,7 @@ tasks:
     deps: [shellcheck-tool]
     vars:
       SH_FILES:
-        sh: "{{.TREE}} -- packaging/scripts packaging/pkg-version.sh packaging/check-release-tag.sh tests/packaging tests/fuzz tests/docs 'tests/vm/*.sh' deploy/openrc | tr '\\0' '\\n' | grep -v -e Dockerfile -e '\\.toml$' -e '\\.go$'"
+        sh: "{{.TREE}} -- packaging/scripts packaging/pkg-version.sh packaging/check-release-tag.sh tests/packaging tests/fuzz tests/docs 'tests/vm/*.sh' tests/tasks deploy/openrc | tr '\\0' '\\n' | grep -v -e Dockerfile -e '\\.toml$' -e '\\.go$'"
     cmds:
       - '"{{.SHELLCHECK}}" -s sh $(echo "{{.SH_FILES}}" | grep -v -e verify_packages.sh -e release_workflow_test.sh)'
       - '"{{.SHELLCHECK}}" tests/packaging/verify_packages.sh tests/packaging/release_workflow_test.sh'
@@ -582,6 +587,7 @@ tasks:
       - task: test-release
       - sh tests/vm/client_test.sh .
       - sh tests/vm/vm_test.sh .
+      - sh tests/tasks/env_test.sh .
       - sh tests/fuzz/run_test.sh .
       - task: test
       - task: test-race

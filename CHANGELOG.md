@@ -76,6 +76,11 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- `task test-vm` and `task test-package` use the `HOST` and `SSH_CONFIG`
+  given on the command line even when the shell already exports them;
+  before, an exported `HOST` won over the command line and sent the root
+  tests to another machine. `tests/tasks/env_test.sh` checks the four
+  tasks that pass such variables.
 - The release gate refuses a commit with any second tag, annotated or
   lightweight (D-103).
 - A test of the job clock that failed at random.
