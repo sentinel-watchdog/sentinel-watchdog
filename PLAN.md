@@ -243,6 +243,8 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   - [x] 3e-6b files and configuration: the final directory's owner
     checked, `socket_mode: "0000"`, `config show` masking, `Section.Equal`,
     no cleaned secret path in problems
+  - [x] before 3e-6c, outside the audit: the VM matrix on Incus with
+    OpenTofu and cloud-init, `task vm-up` and `task vm-down` (D-111)
   - [ ] 3e-6c supervisor and executor
   - [ ] 3e-6d packages and release
   - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade

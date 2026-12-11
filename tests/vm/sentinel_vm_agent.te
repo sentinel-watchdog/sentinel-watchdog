@@ -1,0 +1,19 @@
+# SELinux module for the Rocky VMs of the matrix (D-111): the Incus agent
+# runs as init_t, and with SELinux enforcing the policy refuses it its
+# vsock socket and its /dev/incus/sock, so incus exec stops working (vm.sh
+# reads each VM's host key through it). Rocky 9's policy refuses more of
+# the socket than Rocky 10's. The rules are by type, so any init_t process
+# gets them, not only the agent; sentineld and everything the tests run
+# over ssh run in other domains, so what the tests exercise is unchanged.
+# cloud-init compiles and installs it (main.tf, family rhel).
+module sentinel_vm_agent 1.0;
+
+require {
+	type init_t;
+	type device_t;
+	class vsock_socket { create bind connect listen accept getattr getopt setopt read write shutdown };
+	class sock_file { create setattr unlink };
+}
+
+allow init_t self:vsock_socket { create bind connect listen accept getattr getopt setopt read write shutdown };
+allow init_t device_t:sock_file { create setattr unlink };

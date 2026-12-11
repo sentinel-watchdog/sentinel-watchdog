@@ -15,9 +15,11 @@
 # Note: testdata/fuzz/ is NOT ignored: the inputs `go test -fuzz` saves there
 # are regression tests and must be committed.
 
-# Vagrant state, if vagrant is run directly in tests/vm instead of through
-# task vm (which keeps it in SENTINEL_VM_DIR, outside the repository).
-/tests/vm/.vagrant/
+# OpenTofu files, if tofu is run in tests/vm instead of through task vm-up
+# (which keeps them in SENTINEL_VM_DIR, outside the repository).
+/tests/vm/.terraform/
+/tests/vm/*.tfstate*
+/tests/vm/*.tfvars
 
 # Secrets --------------------------------------------------------------------
 # A safety net for AGENTS.md "Security": credentials never enter the

@@ -163,26 +163,20 @@ tasks:
       - "{{.SOURCES}} | docker run --rm -i --network none {{.PACKAGE_IMAGE_DEBIAN}} sh -c '{{.IN_CONTAINER}}'"
       - "{{.SOURCES}} | docker run --rm -i --network none {{.PACKAGE_IMAGE_ALPINE}} sh -c '{{.IN_CONTAINER}}'"
 
-  vm:
-    desc: Run vagrant on the VM matrix of tests/vm (D-085) with its state and generated files outside the repository, in SENTINEL_VM_DIR (default ~/.cache/sentinel-watchdog/vm); for example task vm -- up debian13
-    vars: &vm_vars
-      VM_DIR:
-        sh: echo "${SENTINEL_VM_DIR:-$HOME/.cache/sentinel-watchdog/vm}"
-    env: &vm_env
-      VAGRANT_CWD: "{{.ROOT_DIR}}/tests/vm"
-      VAGRANT_DOTFILE_PATH: "{{.VM_DIR}}/vagrant"
+  vm-up:
+    desc: Start VMs of the matrix in tests/vm (D-111) with Incus and OpenTofu, on this Linux machine or on VM_HOST=<ssh host>, and write their ssh_config under SENTINEL_VM_DIR (default ~/.cache/sentinel-watchdog/vm); VMs already running stay; for example task vm-up VMS="debian13 rocky9"
+    requires:
+      vars: [VMS]
     cmds:
-      - mkdir -p "{{.VM_DIR}}"
-      - vagrant {{.CLI_ARGS}}
+      # Assignments before the command, not env: (an exported VMS or
+      # VM_HOST would win over env:), quoted so no shell parses the names.
+      - VMS={{.VMS | default "" | shellQuote}} VM_HOST={{.VM_HOST | default "" | shellQuote}} sh tests/vm/client.sh up
 
-  vm-ssh-config:
-    desc: Write the ssh_config of running VMs of the matrix to SENTINEL_VM_DIR/ssh_config, for task test-vm SSH_CONFIG=…; for example task vm-ssh-config -- debian13 rocky9
-    vars: *vm_vars
-    env: *vm_env
+  vm-down:
+    desc: Remove the VMs in VMS="…", or all of them and their network, on this machine or on VM_HOST=<ssh host> (D-111)
     cmds:
-      - mkdir -p "{{.VM_DIR}}"
-      - vagrant ssh-config {{.CLI_ARGS}} > "{{.VM_DIR}}/ssh_config"
-      - echo "wrote {{.VM_DIR}}/ssh_config"
+      # As in vm-up: with an exported empty VMS, env: would remove all.
+      - VMS={{.VMS | default "" | shellQuote}} VM_HOST={{.VM_HOST | default "" | shellQuote}} sh tests/vm/client.sh down
 
   test-vm:
     desc: Run the root integration tests (tests/integration, build tag integration) on a disposable Linux VM over SSH, HOST=<ssh host> [SSH_CONFIG=<file>] (D-056); the VM needs no Go toolchain, only sudo
@@ -570,7 +564,7 @@ tasks:
     deps: [shellcheck-tool]
     vars:
       SH_FILES:
-        sh: "{{.TREE}} -- packaging/scripts packaging/pkg-version.sh packaging/check-release-tag.sh tests/packaging tests/fuzz tests/docs deploy/openrc | tr '\\0' '\\n' | grep -v -e Dockerfile -e '\\.toml$' -e '\\.go$'"
+        sh: "{{.TREE}} -- packaging/scripts packaging/pkg-version.sh packaging/check-release-tag.sh tests/packaging tests/fuzz tests/docs 'tests/vm/*.sh' deploy/openrc | tr '\\0' '\\n' | grep -v -e Dockerfile -e '\\.toml$' -e '\\.go$'"
     cmds:
       - '"{{.SHELLCHECK}}" -s sh $(echo "{{.SH_FILES}}" | grep -v -e verify_packages.sh -e release_workflow_test.sh)'
       - '"{{.SHELLCHECK}}" tests/packaging/verify_packages.sh tests/packaging/release_workflow_test.sh'
@@ -586,6 +580,8 @@ tasks:
       - task: lint-shell
       - task: lint-docs
       - task: test-release
+      - sh tests/vm/client_test.sh .
+      - sh tests/vm/vm_test.sh .
       - sh tests/fuzz/run_test.sh .
       - task: test
       - task: test-race

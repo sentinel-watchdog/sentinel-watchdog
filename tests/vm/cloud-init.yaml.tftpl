@@ -1,0 +1,36 @@
+#cloud-config
+# Only access: the login, its key and the SSH server. The login is not
+# called sentinel: that name belongs to the package's user and group,
+# which task test-package must see the packages create.
+users:
+  - name: vmtest
+    gecos: Sentinel Watchdog VM test login
+    shell: /bin/sh
+    sudo: "ALL=(ALL) NOPASSWD:ALL"
+    # "*" matches no password and is not "!", which OpenSSH without PAM
+    # (Alpine) takes for a locked account and refuses even with a key.
+    lock_passwd: false
+    passwd: "*"
+    ssh_authorized_keys:
+      - ${jsonencode(ssh_public_key)}
+# The host keys are read through the Incus agent, not the console; some
+# images (Alpine) lack the tool that prints them there, and the warning
+# would fail the VM's creation.
+ssh:
+  emit_keys_to_console: false
+%{ if length(bootcmd) > 0 ~}
+# Before cloud-init makes the SSH host keys, on images without ssh-keygen.
+bootcmd: ${jsonencode(bootcmd)}
+%{ endif ~}
+%{ if agent_module != "" ~}
+write_files:
+  - path: /root/sentinel_vm_agent.te
+    permissions: "0600"
+    content: ${jsonencode(agent_module)}
+%{ endif ~}
+package_update: true
+packages: ${jsonencode(packages)}
+# cloud-init writes a one-line sshd_config before the SSH server is
+# installed, and the package then keeps that file (without the sftp
+# subsystem scp needs) and sets its own aside: put the package's back.
+runcmd: ${jsonencode(concat([["sh", "-c", "for f in /etc/ssh/sshd_config.apk-new /etc/ssh/sshd_config.ucf-dist /etc/ssh/sshd_config.rpmnew; do if [ -f $f ]; then mv $f /etc/ssh/sshd_config; fi; done"]], runcmd))}
