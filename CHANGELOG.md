@@ -132,6 +132,25 @@ uses [Semantic Versioning](https://semver.org/).
   swapped for a link or a FIFO while sentineld opened it.
 - A configuration problem about a path no longer suggests its cleaned
   form, which could show an environment value that the problem masks.
+- A process service or job whose `user` or `group` has an id in
+  `/etc/passwd` or `/etc/group` that is not a decimal number (such as
+  `-1` or `+5`) no longer runs as root: the account is refused (Phase
+  3e-6c, D-113).
+- At shutdown, job runs and process services are stopped together: a job
+  slow to stop no longer leaves the services only the `SIGKILL` at the
+  deadline. At shutdown and with `processes: false`, a job run still
+  alive just before the deadline gets `SIGKILL` and is reported
+  `canceled`, instead of being left running.
+- The supervisor's stop now ends a little before `sentineld` gives up on
+  it (a quarter of its share of `daemon.shutdown_timeout`, one second at
+  most), so its last `SIGKILL` and its state are written in time.
+- Errors about a launch (program missing or not trusted, output file that
+  cannot be opened, a start that fails) are masked with the
+  configuration's secrets and the program's `environment` values, as its
+  output lines are, also when a reload changed the secrets meanwhile.
+- A configuration secret that overlaps a value of a program's
+  `environment` is masked whole in its output; masking one first could
+  leave part of the other in the log and the journal.
 
 ### Security
 

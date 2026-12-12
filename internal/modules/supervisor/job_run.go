@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/audit"
@@ -30,6 +32,7 @@ type jobRun struct {
 	stop      chan struct{} // closed to ask for a stop: shutdown, processes off, replace
 	stopOnce  sync.Once
 	stopWhy   string        // the failure a stop reports; set before stop is closed
+	killed    atomic.Bool   // stopRunsWithin sent SIGKILL: the end is the stop's, not the process's own
 	done      chan struct{} // closed once supervise has returned
 }
 
@@ -52,7 +55,8 @@ func (r *jobRun) requestStopFor(why string) {
 // bookkeeping (review C6).
 func (in *instance) launchRun(ctx context.Context, j *job, a *runAdmission) {
 	def, id, slot := a.def, a.id, a.slot
-	spec, sinks, code := in.prepareProgram(def.Program, "job", def.Name, id)
+	redact := withEnvMasked(in.redactor(), def.Program.Env) // for this launch, whatever a reload does meanwhile (re-review of 3e-6c R1)
+	spec, sinks, code := in.prepareProgram(def.Program, redact, "job", def.Name, id)
 	if code != "" {
 		in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": string(code)})
 		in.endUnlaunched(def, id, slot, failureLaunch)
@@ -77,7 +81,7 @@ func (in *instance) launchRun(ctx context.Context, j *job, a *runAdmission) {
 			in.endCanceled(ctx, a)
 			return
 		}
-		in.log.Error("supervisor could not start the job", "job", def.Name, "error", in.redactor()(err.Error()))
+		in.log.Error("supervisor could not start the job", "job", def.Name, "error", redact.mask(err.Error()))
 		in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": string(launchFailure(err))})
 		in.endUnlaunched(def, id, slot, failureLaunch)
 		return
@@ -147,6 +151,10 @@ func (in *instance) supervise(r *jobRun, timer clock.Timer) {
 	default:
 		exit, _ = r.proc.Result()
 		switch {
+		// Ended by a signal after the kill of a stop it had not taken yet
+		// (review of 3e-6c RC5); an end of its own keeps its result (re-review R2).
+		case exit.Signal != "" && r.killed.Load():
+			res.Result, res.Failure = resultFailed, r.stopWhy
 		case exit.Signal != "":
 			res.Result, res.Failure = resultFailed, failureSignal
 		case exit.Code != 0:
@@ -269,15 +277,52 @@ func (in *instance) stopRuns(ctx context.Context) int {
 		runs = append(runs, r)
 	}
 	in.mu.Unlock()
+	return stopRunsWithin(ctx, runs)
+}
+
+// stopRunsWithin asks each run to stop (its supervise sends the stop
+// signal, with the job's stop_timeout) and waits for them until ctx ends;
+// it returns how many did not end. A job's stop_timeout may outlast ctx
+// (module Stop, a reload that disarms programs): with a deadline, a run
+// still alive killWait before it gets SIGKILL, as a process service does
+// (stopOne, D-092), and the rest of ctx shows whether that ended it. With
+// little time left the stop signal keeps all of it (audit 3e-6 F6).
+func stopRunsWithin(ctx context.Context, runs []*jobRun) int {
 	for _, r := range runs {
 		r.requestStop()
 	}
+	kctx, cancel := ctx, func() {}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 2*killWait {
+		kctx, cancel = context.WithDeadline(ctx, deadline.Add(-killWait))
+	}
+	defer cancel()
+	if waitRuns(kctx, runs) > 0 {
+		for _, r := range runs {
+			select {
+			case <-r.done:
+			default:
+				// With kctx ended, Stop sends SIGKILL at once and returns
+				// kctx's error; whether the run ended is told by r.done.
+				r.killed.Store(true)
+				_, _ = r.proc.Stop(kctx, syscall.SIGKILL, 0)
+			}
+		}
+	}
+	return waitRuns(ctx, runs)
+}
+
+// waitRuns waits for runs until ctx ends and returns how many did not end.
+func waitRuns(ctx context.Context, runs []*jobRun) int {
 	left := 0
 	for _, r := range runs {
 		select {
 		case <-r.done:
 		case <-ctx.Done():
-			left++
+			select { // an end seen together with the deadline still counts
+			case <-r.done:
+			default:
+				left++
+			}
 		}
 	}
 	return left

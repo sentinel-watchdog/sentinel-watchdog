@@ -271,7 +271,7 @@ type instance struct {
 	samplesMemory bool
 	// redact masks secrets in what processes print: the configuration's
 	// and the values of the processes' environments (D-086).
-	redact  func(string) string
+	redact  masker
 	store   *state.Store
 	life    context.Context // the module's own lifetime, parent of every loop
 	cancel  context.CancelFunc
@@ -619,13 +619,15 @@ func (in *instance) staleRecords() []string {
 	return in.staleLocked()
 }
 
-// Stop implements module.Configured: it ends the loops, stops the
-// processes the module owns, waits for the audit records of memory
-// stops, saves the state, then waits for the checks still running. It
-// never leaves a check or a process behind silently: one that does not
-// end keeps Stop waiting until ctx ends, and the daemon then treats the
-// instance as not stopped (D-078); a process's group record stays for the
-// next start. The processes are stopped even when a loop did not end.
+// Stop implements module.Configured: it ends the loops, stops the job
+// runs and the processes the module owns, in parallel so that one slow to
+// stop does not hold back the others (audit 3e-6 F6), waits for the audit
+// records of memory stops, saves the state, then waits for the checks
+// still running. It never leaves a check or a process behind silently:
+// one that does not end keeps Stop waiting until ctx ends, and the daemon
+// then treats the instance as not stopped (D-078); a process's group
+// record stays for the next start. The processes are stopped even when a
+// loop did not end.
 func (in *instance) Stop(ctx context.Context) error {
 	if !in.startedOK {
 		return nil
@@ -642,11 +644,16 @@ func (in *instance) Stop(ctx context.Context) error {
 	if !loopsEnded {
 		errs = append(errs, errors.New("supervisor: service loops did not end in time"))
 	}
-	if left := in.stopRuns(ctx); left > 0 {
-		errs = append(errs, fmt.Errorf("supervisor: %d job runs did not end", left))
+	var runsLeft, procsLeft int
+	var stops sync.WaitGroup
+	stops.Go(func() { runsLeft = in.stopRuns(ctx) })
+	stops.Go(func() { procsLeft = in.stopProcesses(ctx) })
+	stops.Wait()
+	if runsLeft > 0 {
+		errs = append(errs, fmt.Errorf("supervisor: %d job runs did not end", runsLeft))
 	}
-	if left := in.stopProcesses(ctx); left > 0 {
-		errs = append(errs, fmt.Errorf("supervisor: %d processes did not end", left))
+	if procsLeft > 0 {
+		errs = append(errs, fmt.Errorf("supervisor: %d processes did not end", procsLeft))
 	}
 	// Only the loops start audit writers: while one may still run, a Wait
 	// could race its Add at zero, which sync.WaitGroup forbids (review 3e-3
@@ -687,7 +694,7 @@ func waitGroup(ctx context.Context, wg *sync.WaitGroup) bool {
 func (in *instance) nativeJournal() bool { return in.journalSend != nil }
 
 // redactor returns the redaction of process output in use now.
-func (in *instance) redactor() func(string) string {
+func (in *instance) redactor() masker {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	return in.redact

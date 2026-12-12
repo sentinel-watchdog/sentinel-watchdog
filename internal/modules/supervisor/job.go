@@ -398,17 +398,7 @@ func (in *instance) reconfigureJobs(ctx context.Context, nx *instance, start []*
 		in.log.Warn("supervisor reset the watermark of jobs that was more than a day ahead of the clock: the clock was wrong forward; a slot of that day may run again",
 			"jobs", reset)
 	}
-	for _, r := range runs {
-		r.requestStop()
-	}
-	unfinished := 0
-	for _, r := range runs {
-		select {
-		case <-r.done:
-		case <-ctx.Done():
-			unfinished++
-		}
-	}
+	unfinished := stopRunsWithin(ctx, runs)
 	for _, j := range launch {
 		in.startJob(in.life, j)
 	}

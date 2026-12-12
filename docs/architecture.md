@@ -353,7 +353,9 @@ as `daemon_error` with two fixed codes). A module that implements
 
 SIGTERM or SIGINT calls `Daemon.Stop`: running modules stop in reverse
 order, sharing `daemon.shutdown_timeout` (a quarter is kept for the last
-deliveries); the bus closes, the dispatcher delivers what is queued until
+deliveries); each module's `Stop` gets a context that ends
+`min(share/4, 1s)` before the daemon abandons it, so its own deadline work
+is done in time (D-113); the bus closes, the dispatcher delivers what is queued until
 the deadline (then delivery is abandoned, even when a module's router
 blocks), and the state directory closes. `sentineld` logs through a bounded
 queue (`internal/core/logging/async.go`: 4096 records or 4 MiB), so a

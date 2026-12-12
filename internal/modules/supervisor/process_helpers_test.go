@@ -204,6 +204,9 @@ type fakeProcess struct {
 	outErr   error
 	stops    []stopCall
 	stubborn bool // Stop waits for ctx
+	// unkillable: not even SIGKILL ends it, as when a descendant that left
+	// the group holds its output (D-084 (2)); Stop waits for ctx.
+	unkillable bool
 	// killedAtDeadline: Stop waits for ctx, then the process ends (as
 	// the real executor's SIGKILL ends it) while Stop reports ctx's error.
 	killedAtDeadline bool
@@ -234,13 +237,18 @@ func (p *fakeProcess) Result() (executor.Exit, error) {
 func (p *fakeProcess) Stop(ctx context.Context, sig syscall.Signal, timeout time.Duration) (executor.Exit, error) {
 	p.mu.Lock()
 	p.stops = append(p.stops, stopCall{sig, timeout})
-	stubborn, killed, graceful := p.stubborn, p.killedAtDeadline, p.gracefulAfter
+	stubborn, killed, graceful := p.stubborn || p.unkillable, p.killedAtDeadline, p.gracefulAfter
+	unkillable := p.unkillable
 	var hold chan struct{}
 	if p.held {
 		hold = make(chan struct{})
 		p.holds = append(p.holds, hold)
 	}
 	p.mu.Unlock()
+	if sig == syscall.SIGKILL && !unkillable { // a process cannot ignore it
+		p.end(executor.Exit{Code: -1, Signal: "SIGKILL"}, nil)
+		return p.Result()
+	}
 	if hold != nil {
 		<-hold
 	}

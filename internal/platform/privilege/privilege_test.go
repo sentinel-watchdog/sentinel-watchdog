@@ -2,6 +2,7 @@ package privilege
 
 import (
 	"errors"
+	"os/user"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,6 +67,63 @@ func TestResolveErrorsQuoteNothing(t *testing.T) {
 		if _, err := fixtures(t).Resolve(spec[0], spec[1], 0); err == nil || strings.Contains(err.Error(), "zq-secret") {
 			t.Errorf("%v: %v", spec, err)
 		}
+	}
+}
+
+// Audit 3e-6 F1: an id read from the account files that is not a decimal
+// number is refused; before, "-1" or "+5" became uid or gid 0 (root).
+// os/user reads the real /etc/passwd, so the check is tested directly.
+func TestAccountID(t *testing.T) {
+	tests := []struct {
+		in   string
+		want uint32
+		err  error
+	}{
+		{"1000", 1000, nil},
+		{"0", 0, nil},
+		{"-1", 0, ErrBadID},
+		{"+5", 0, ErrBadID},
+		{" 5", 0, ErrBadID},
+		{"1e3", 0, ErrBadID},
+		{"٣", 0, ErrBadID},
+		{"", 0, ErrBadID},
+		{"4294967295", 0, ErrBadID},
+		{"99999999999", 0, ErrBadID},
+		{"-0", 0, ErrBadID},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			got, err := accountID(tt.in)
+			if got != tt.want || !errors.Is(err, tt.err) {
+				t.Errorf("accountID(%q) = %d, %v; want %d, %v", tt.in, got, err, tt.want, tt.err)
+			}
+		})
+	}
+}
+
+// Review of 3e-6c RC7: the entries os/user returns go through the
+// decimal check, the user's uid and gid and the group's gid alike.
+func TestAccountEntries(t *testing.T) {
+	users := []struct {
+		u        user.User
+		uid, gid uint32
+		err      error
+	}{
+		{user.User{Uid: "1000", Gid: "100"}, 1000, 100, nil},
+		{user.User{Uid: "-1", Gid: "100"}, 0, 0, ErrBadID},
+		{user.User{Uid: "1000", Gid: "+5"}, 0, 0, ErrBadID},
+	}
+	for _, tt := range users {
+		uid, gid, err := userIDs(&tt.u)
+		if uid != tt.uid || gid != tt.gid || !errors.Is(err, tt.err) {
+			t.Errorf("userIDs(%+v) = %d, %d, %v; want %d, %d, %v", tt.u, uid, gid, err, tt.uid, tt.gid, tt.err)
+		}
+	}
+	if gid, err := groupID(&user.Group{Gid: "-1"}); !errors.Is(err, ErrBadID) {
+		t.Errorf("groupID(-1) = %d, %v; want ErrBadID", gid, err)
+	}
+	if gid, err := groupID(&user.Group{Gid: "50"}); gid != 50 || err != nil {
+		t.Errorf("groupID(50) = %d, %v", gid, err)
 	}
 }
 

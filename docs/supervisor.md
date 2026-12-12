@@ -364,6 +364,18 @@ leftovers run until sentineld starts again; a group and a session both
 reused by unrelated programs while sentineld was down would match. Under
 systemd, `KillMode=control-group` kills the whole tree.
 
+At shutdown, job runs and process services are stopped at the same time,
+each with its `stop_signal`; `processes: false` stops the services
+first, then the job runs. Under systemd, programs also receive `SIGTERM`
+from `systemctl stop`, whatever their `stop_signal`. The supervisor's
+stop deadline comes before sentineld gives up on it: by a quarter of its
+share of `daemon.shutdown_timeout`, at most one second (on a reload, by a
+quarter of the reload's limit), so the last kills and the state are
+written. A job run still alive 100 ms before that deadline (at the
+deadline when 200 ms or less are left) gets `SIGKILL` and is reported
+`canceled`; a run already being stopped for its timeout or for a
+replacement keeps that result (D-113).
+
 ### Output and its secrets
 
 With `output: log`, each line goes to the journal under systemd, else to
@@ -377,7 +389,11 @@ of the `environment` of process services and jobs except `PATH` (each run
 also masks its own, whatever a reload changed). Values shorter than 4
 bytes, a secret cut at the 4 KiB line limit, and literal secrets in `args`
 or `script` are not masked: pass secrets through `environment`. `file`
-output is never masked when written.
+output is never masked when written. Errors about a launch (program
+missing or not trusted, output file, a start that fails) are masked the
+same way, with the secrets of the configuration the launch began under.
+A file or directory name that is only part of an `environment` value is
+not masked (B-088).
 
 ### Memory limit
 
@@ -401,9 +417,9 @@ limits:
   `memory_limit`: `service_failed` carries `rss_bytes` and `limit_bytes`,
   and recovery starts the process again within its budget. The stop keeps
   its `stop_timeout` even if a reload, an operator's command or shutdown
-  comes meanwhile: they wait for it. Only the end of
-  `daemon.shutdown_timeout` cuts it short, as it does every stop: the
-  group is then killed. While a process is being stopped for its memory
+  comes meanwhile: they wait for it. Only the supervisor's stop deadline
+  at shutdown cuts it short, as it does every stop: the group is then
+  killed. While a process is being stopped for its memory
   (phase `stopping`), neither `startup_grace` nor `stable_after` makes it
   healthy or recovered: its state changes when it ends, as a failure.
 - Not a hard ceiling: between two samples a process can allocate freely.
@@ -732,7 +748,9 @@ A run belongs to sentineld, not to the job's configuration. Removing a
 job, disabling it (in the file or with `supervisor disable`) or changing
 its definition lets its runs finish (or time out) under the definition
 they started with; a changed job schedules from its next slot.
-sentineld's shutdown and `processes: false` stop them (`canceled`).
+sentineld's shutdown and `processes: false` stop them (`canceled`) with
+their `stop_signal`; one still alive just before the deadline gets
+`SIGKILL` ([How it runs](#how-it-runs)).
 
 Each run's process group is recorded with the run. After a crash,
 sentineld kills what is left of a recorded run at the next start and

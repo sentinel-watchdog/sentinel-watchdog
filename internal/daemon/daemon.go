@@ -460,6 +460,13 @@ func (d *Daemon) stop(ctx context.Context, m *moduleRun, timeout time.Duration) 
 	m.closing = true
 	d.mu.Unlock()
 	return d.call(ctx, m.name, "stop", timeout, func(ctx context.Context) error {
+		// The module's context ends a little before the daemon gives up, so
+		// a module can kill what does not stop and still report it within
+		// its share (review of 3e-6c RC1): a second at most, so that what
+		// it stops keeps nearly all the share to stop cleanly. On real
+		// time, as every context: the call itself is timed on d.clock.
+		ctx, cancel := context.WithTimeout(ctx, timeout-min(timeout/4, time.Second))
+		defer cancel()
 		m.calls.Wait()
 		return m.mod.Stop(ctx)
 	})

@@ -262,6 +262,24 @@ func startOn(t *testing.T, in *instance, stateDir string, clk clock.Clock) *rig 
 	return r
 }
 
+// startWithSecrets starts in over a new state directory with secrets as
+// the configuration's (Runtime.Secrets).
+func startWithSecrets(t *testing.T, in *instance, secrets ...string) *rig {
+	t.Helper()
+	r := &rig{in: in, stateDir: filepath.Join(t.TempDir(), "state"), logs: &syncBuffer{}}
+	dir, err := state.OpenDir(r.stateDir, clock.Real())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.dir = dir
+	rt := runtimeFor(r, dir)
+	rt.Secrets = secrets
+	if err := in.Start(context.Background(), rt); err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	return r
+}
+
 // runtimeFor is the runtime of r's instance over dir, on the real clock
 // (the fake time of a synctest bubble when run in one).
 func runtimeFor(r *rig, dir *state.Dir) module.Runtime {

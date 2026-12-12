@@ -1,6 +1,7 @@
 package supervisor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -441,7 +442,8 @@ func (in *instance) cleanupStale(ctx context.Context, names []string) {
 // began to retire s: the caller stops it (review 3b-2 R1); one that
 // completes before is stopped by Stop or by the reload.
 func (in *instance) launchProcess(ctx context.Context, s *service) (lp launched, sinks []io.Closer, late bool, code Failure) {
-	spec, sinks, code := in.prepare(s)
+	redact := withEnvMasked(in.redactor(), s.def.Process.Env) // for this launch, whatever a reload does meanwhile (re-review of 3e-6c R1)
+	spec, sinks, code := in.prepare(s, redact)
 	if code != "" {
 		in.processFailed(s, code, nil, true)
 		return launched{}, nil, false, code
@@ -478,7 +480,7 @@ func (in *instance) launchProcess(ctx context.Context, s *service) (lp launched,
 			return launched{}, nil, false, ""
 		}
 		code = launchFailure(err)
-		in.log.Error("supervisor could not start the process", "service", s.def.Name, "error", in.redactor()(err.Error()))
+		in.log.Error("supervisor could not start the process", "service", s.def.Name, "error", redact.mask(err.Error()))
 		in.processFailed(s, code, nil, true)
 		return launched{}, nil, false, code
 	}
@@ -537,40 +539,40 @@ func (in *instance) release(ctx context.Context, s *service, g executor.Group) {
 // prepare builds the Spec of s's process for this launch: the program
 // resolved and checked again (it may have changed since Configure), and
 // the output sinks opened. code is the failure when it cannot.
-func (in *instance) prepare(s *service) (executor.Spec, []io.Closer, Failure) {
+func (in *instance) prepare(s *service, redact masker) (executor.Spec, []io.Closer, Failure) {
 	pr := s.def.Process
 	if pr.Limits.Memory > 0 && !in.samplesMemory {
 		in.log.Error("supervisor cannot enforce limits.memory on this system; the process is not started", "service", s.def.Name)
 		return executor.Spec{}, nil, FailureUnsupported
 	}
-	return in.prepareProgram(pr, "service", s.def.Name, "")
+	return in.prepareProgram(pr, redact, "service", s.def.Name, "")
 }
 
 // prepareProgram builds the Spec of a launch of pr, for the service or
 // job (kind) name, and a job's runID: the program resolved and checked
-// again, and the output sinks opened.
-func (in *instance) prepareProgram(pr Process, kind, name, runID string) (executor.Spec, []io.Closer, Failure) {
+// again, and the output sinks opened. redact is the launch's masker: the
+// module's list when the launch began, with pr's environment added
+// (withEnvMasked). The process keeps it whatever a reload does later
+// (review 3b-4 C4); its own environment is in it whatever the module's
+// list (a job's loop may launch the old definition after a reload swapped
+// it, re-review 3c-4a R1). Errors here quote paths, which may be built
+// from secrets (audit 3e-6 F10).
+func (in *instance) prepareProgram(pr Process, redact masker, kind, name, runID string) (executor.Spec, []io.Closer, Failure) {
 	path, err := executor.TrustedExecutable(pr.Command)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		in.log.Error("supervisor cannot start the process: the program is missing", kind, name, "error", err)
+		in.log.Error("supervisor cannot start the process: the program is missing", kind, name, "error", redact.mask(err.Error()))
 		return executor.Spec{}, nil, FailureNotFound
 	case err != nil:
-		in.log.Error("supervisor refuses to start the process: the program is not trusted", kind, name, "error", err)
+		in.log.Error("supervisor refuses to start the process: the program is not trusted", kind, name, "error", redact.mask(err.Error()))
 		return executor.Spec{}, nil, FailureUntrusted
 	}
 	spec := executor.Spec{Path: path, Arg0: pr.Command, Args: pr.Args, Dir: pr.WorkingDir, Env: pr.Env, Cred: pr.Cred}
-	// The process keeps the redaction of the configuration it was
-	// launched under, whatever a reload does later (review 3b-4 C4); its
-	// own environment is masked whatever the redaction in use (a job's
-	// loop may launch the old definition after a reload swapped it,
-	// re-review 3c-4a R1).
-	redact := withEnvMasked(in.redactor(), pr.Env)
 	var sinks []io.Closer
 	switch pr.Output.Kind {
 	case outputLog:
 		for _, stream := range []string{"stdout", "stderr"} {
-			sink := &outputSink{in: in, kind: kind, name: name, runID: runID, stream: stream, redact: redact}
+			sink := &outputSink{in: in, kind: kind, name: name, runID: runID, stream: stream, redact: redact.mask}
 			w := executor.NewLineWriter(in.rt.Clock, executor.DefaultLineOptions, sink.line)
 			if stream == "stdout" {
 				spec.Stdout = w
@@ -582,7 +584,7 @@ func (in *instance) prepareProgram(pr Process, kind, name, runID string) (execut
 	case outputFile:
 		f, err := executor.OpenAppend(pr.Output.File, pr.Output.Mode)
 		if err != nil {
-			in.log.Error("supervisor cannot open the output file", kind, name, "error", err)
+			in.log.Error("supervisor cannot open the output file", kind, name, "error", redact.mask(err.Error()))
 			return executor.Spec{}, nil, FailureOutput
 		}
 		spec.Stdout, spec.Stderr = f, f
@@ -891,10 +893,31 @@ func closeAll(cs []io.Closer) {
 	}
 }
 
-// withEnvMasked masks the values of env (but PATH), then applies redact.
-func withEnvMasked(redact func(string) string, env []string) func(string) string {
-	mask := processRedactor(nil, []*service{{def: Service{Process: Process{Env: env}}}}, nil)
-	return func(text string) string { return redact(mask(text)) }
+// masker masks its secrets in text, in one pass over the original
+// (redact.TextSets). It holds lists, not a function, so that a process's
+// own environment joins the same pass: masking one set after the other
+// left the rest of a secret that contains or overlaps a value of the other
+// set (audit 3e-6 F5). It holds several lists so that a launch keeps the
+// module's list as it is and adds its own beside it, instead of a copy per
+// process (review of 3e-6c RC4). The zero value masks nothing.
+type masker [][]string
+
+func (m masker) mask(text string) string { return redact.TextSets(text, m...) }
+
+// withEnvMasked returns m with the values of env (but PATH) that m does not
+// hold yet added, so that no secret is searched twice in a line (re-review
+// of 3e-6c R3). Each list of m is sorted as secretList sorts.
+func withEnvMasked(m masker, env []string) masker {
+	own := slices.DeleteFunc(secretList(envValues(env)), func(s string) bool {
+		return slices.ContainsFunc(m, func(list []string) bool {
+			_, found := slices.BinarySearchFunc(list, s, secretOrder)
+			return found
+		})
+	})
+	if len(own) == 0 {
+		return m
+	}
+	return append(slices.Clip(m), own)
 }
 
 // secretLines returns each line of the secrets that hold a newline. Output is
@@ -914,31 +937,46 @@ func secretLines(secrets []string) []string {
 	return lines
 }
 
-// processRedactor masks, in a process's output, the configuration's
-// secrets and the values of every process service's and job's environment, which may
-// be literal tokens the configuration does not know as secrets (D-086), in
-// one pass over the original text, longest first: a secret that contains
-// another is masked whole (review 3b-2 R4). Values shorter than four bytes
-// are left alone, as by redact.Text; arguments and scripts are not masked:
-// secrets belong in the environment.
-func processRedactor(configSecrets []string, services []*service, jobs []*job) func(string) string {
+// processRedactor returns the masker of a process's output: the
+// configuration's secrets and the values of every process service's and
+// job's environment, which may be literal tokens the configuration does not
+// know as secrets (D-086), in one pass over the original text: a secret
+// that contains another is masked whole (review 3b-2 R4). Values shorter
+// than four bytes are left alone, as by redact.Text; arguments and scripts
+// are not masked: secrets belong in the environment.
+func processRedactor(configSecrets []string, services []*service, jobs []*job) masker {
 	secrets := slices.Clone(configSecrets)
-	envs := make([][]string, 0, len(services)+len(jobs))
 	for _, s := range services {
-		envs = append(envs, s.def.Process.Env)
+		secrets = append(secrets, envValues(s.def.Process.Env)...)
 	}
 	for _, j := range jobs {
-		envs = append(envs, j.def.Program.Env)
+		secrets = append(secrets, envValues(j.def.Program.Env)...)
 	}
-	for _, env := range envs {
-		for _, kv := range env {
-			if k, v, _ := strings.Cut(kv, "="); k != "PATH" {
-				secrets = append(secrets, v)
-			}
+	return masker{secretList(secrets)}
+}
+
+// envValues returns the values of env, but PATH's.
+func envValues(env []string) []string {
+	values := make([]string, 0, len(env))
+	for _, kv := range env {
+		if k, v, _ := strings.Cut(kv, "="); k != "PATH" {
+			values = append(values, v)
 		}
 	}
+	return values
+}
+
+// secretList adds the lines of the secrets that hold a newline
+// (secretLines) and drops repeats: sorted by length, then by text, equal
+// values are neighbours for slices.Compact (B-029).
+func secretList(secrets []string) []string {
 	secrets = append(secrets, secretLines(secrets)...)
-	slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
-	secrets = slices.Compact(secrets)
-	return func(text string) string { return redact.Text(text, secrets...) }
+	slices.SortFunc(secrets, secretOrder)
+	return slices.Compact(secrets)
+}
+
+// secretOrder sorts secrets longest first, then by text: the order of the
+// lists of a masker.
+func secretOrder(a, b string) int {
+	return cmp.Or(cmp.Compare(len(b), len(a)), strings.Compare(a, b))
 }

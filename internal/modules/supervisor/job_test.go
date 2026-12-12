@@ -3,6 +3,7 @@ package supervisor
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -449,6 +450,123 @@ func TestJobStopCancelsRuns(t *testing.T) {
 	})
 }
 
+// stubbornJob is a job whose stop_timeout (5m) outlasts every deadline of
+// the tests; its program is told apart by its argument "job".
+const stubbornJob = "jobs:\n  - name: tick\n    schedule: \"* * * * *\"\n    command: /bin/sh\n    args: [job]\n" +
+	"    stop_timeout: 5m\n    notifications: [ops]\n"
+
+// Audit 3e-6 F6: a job that ignores its stop signal does not hold back
+// the process services: at module Stop each gets its own stop signal at
+// once, with its own stop_timeout.
+func TestStopDoesNotWaitForAJobBeforeTheServices(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": workerService + stubbornJob}, l)
+		r := start(t, in, "")
+		tick(time.Minute)
+		jobs, services := launchesOf(l, "job"), launchesOf(l, "--token")
+		if len(jobs) != 1 || len(services) != 1 {
+			t.Fatalf("launches: jobs %v, services %v", jobs, services)
+		}
+		job, svc := l.proc(jobs[0]), l.proc(services[0])
+		setStubborn(job)
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- in.Stop(ctx) }()
+		synctest.Wait()
+		if calls := svc.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGINT, 3 * time.Second}) {
+			t.Errorf("the service's stops while the job runs: %+v", calls)
+		}
+		job.end(executor.Exit{Code: -1, Signal: "SIGTERM"}, nil)
+		if err := <-stopped; err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// Audit 3e-6 F6: a job still running killWait before module Stop's
+// deadline gets SIGKILL, as a process service does: it is not left running
+// past the daemon's budget, and its run ends canceled.
+func TestStopKillsAJobBeforeTheDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		r := start(t, configureJobs(t, "version: 1\n"+stubbornJob, l), "")
+		tick(time.Minute)
+		p := l.proc(0)
+		setStubborn(p)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		begin := time.Now()
+		if err := r.in.Stop(ctx); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if took := time.Since(begin); took >= time.Second {
+			t.Errorf("Stop took %v, past its deadline", took)
+		}
+		calls := p.stopCalls()
+		if len(calls) != 2 || calls[0] != (stopCall{syscall.SIGTERM, 5 * time.Minute}) || calls[1].sig != syscall.SIGKILL {
+			t.Errorf("stops = %+v", calls)
+		}
+		evs := eventsOf(r.drain(), EventJobFailed)
+		if len(evs) != 1 || evs[0].Attributes["failure"] != failureCanceled {
+			t.Errorf("events = %+v", evs)
+		}
+		if st := readFileState(t, r.stateDir); len(st.Runs) != 0 {
+			t.Errorf("runs left = %+v", st.Runs)
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// Review of 3e-6c RC5: a run that module Stop kills is canceled, also when
+// the SIGKILL ends it before its supervise has taken the stop request
+// (both are then ready, and supervise read an end it did not cause as an
+// unasked signal). A race: tried several times.
+func TestStopKillIsCanceled(t *testing.T) {
+	for i := range 20 {
+		synctest.Test(t, func(t *testing.T) {
+			l := &fakeLauncher{}
+			r := start(t, configureJobs(t, "version: 1\n"+stubbornJob, l), "")
+			tick(time.Minute)
+			setStubborn(l.proc(0))
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel() // the deadline has passed: the kill is sent at once
+			_ = r.in.Stop(ctx)
+			synctest.Wait()
+			if evs := eventsOf(r.drain(), EventJobFailed); len(evs) != 1 || evs[0].Attributes["failure"] != failureCanceled {
+				t.Fatalf("try %d: events = %+v", i, evs)
+			}
+			_ = r.dir.Close()
+		})
+	}
+}
+
+// Audit 3e-6 F6 (c1-agy A2): disarming programs (processes: false) kills
+// a run still alive killWait before the reload's deadline, as module Stop
+// does.
+func TestDisarmKillsAJobBeforeTheReloadDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		body := "version: 1\n" + stubbornJob
+		r := start(t, configureJobs(t, body, l), "")
+		defer r.stop(t)
+		tick(time.Minute)
+		p := l.proc(0)
+		setStubborn(p)
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		disarmed := strings.Replace(jobsCentral, "processes: true", "processes: false", 1)
+		if err := reconfigureTo(t, ctx, r, l, map[string]string{"sentinel.yaml": disarmed, "supervisor/a.yaml": body}); err != nil {
+			t.Errorf("reload: %v", err)
+		}
+		if calls := p.stopCalls(); len(calls) != 2 || calls[1].sig != syscall.SIGKILL {
+			t.Errorf("stops = %+v", calls)
+		}
+	})
+}
+
 // AC7 (Q-B): an intent the audit log refuses launches nothing; the slot
 // is tried again while it is on time, then missed.
 func TestJobAuditRefused(t *testing.T) {
@@ -843,8 +961,8 @@ func TestJobLoopStuckInAReload(t *testing.T) {
 	})
 }
 
-// Review 3c-4a R5: disarming programs while a run ignores its stop
-// reports it.
+// Review 3c-4a R5: disarming programs while a run does not end, not even
+// at the SIGKILL before the deadline (audit 3e-6 F6), reports it.
 func TestJobDisarmReportsUnfinishedRun(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakeLauncher{}
@@ -853,7 +971,7 @@ func TestJobDisarmReportsUnfinishedRun(t *testing.T) {
 		tick(time.Minute)
 		p := l.proc(0)
 		p.mu.Lock()
-		p.stubborn = true
+		p.unkillable = true
 		p.mu.Unlock()
 		unarmed := strings.Replace(jobsCentral, "    processes: true\n", "", 1)
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -1077,8 +1195,8 @@ func TestJobNameTakenFromAService(t *testing.T) {
 // Re-review 3c-4a R1: a run masks its own environment in its output
 // whatever redaction is in use.
 func TestJobOutputMasksItsOwnEnvironment(t *testing.T) {
-	in := &instance{redact: func(s string) string { return s }}
-	mask := withEnvMasked(in.redactor(), []string{"OLD_TOKEN=old-secret-value", "PATH=/bin"})
+	in := &instance{}
+	mask := withEnvMasked(in.redactor(), []string{"OLD_TOKEN=old-secret-value", "PATH=/bin"}).mask
 	if got := mask("print old-secret-value from /bin"); strings.Contains(got, "old-secret-value") || !strings.Contains(got, "/bin") {
 		t.Errorf("masked = %q", got)
 	}
@@ -1179,5 +1297,145 @@ func TestJobWatermarkAheadOfTheClock(t *testing.T) {
 				t.Errorf("%d launches after the reload reset the watermark", n)
 			}
 		})
+	})
+}
+
+// Review of 3e-6c RC6 (code-review-2 R3): a launch that fails after a
+// reload removed its job masks the error with the job's own environment,
+// which the module's redaction no longer holds.
+func TestLaunchErrorMasksItsOwnEnvironment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const secret = "old-launch-secret"
+		body := "version: 1\njobs:\n  - name: tick\n    schedule: \"* * * * *\"\n    command: /bin/sh\n" +
+			"    environment: {S: \"" + secret + "\"}\n"
+		l := &fakeLauncher{gate: make(chan struct{}), launchErr: errors.New("chdir /srv/" + secret + ": no such file or directory")}
+		r := start(t, configureJobs(t, body, l), "")
+		defer r.stop(t)
+		tick(time.Minute) // the launch waits at the gate
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		_ = reconfigureTo(t, ctx, r, l, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": "version: 1\n"})
+		cancel()
+		close(l.gate)
+		synctest.Wait()
+		if logs := r.logs.String(); strings.Contains(logs, secret) || !strings.Contains(logs, "could not start the job") {
+			t.Errorf("logs:\n%s", logs)
+		}
+	})
+}
+
+// Re-review of 3e-6c R1: a launch that fails after a reload dropped a
+// configuration secret masks its error with the list it was prepared with.
+func TestLaunchErrorKeepsItsMasker(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const secret = "old-config-secret"
+		body := "version: 1\njobs:\n  - name: tick\n    schedule: \"* * * * *\"\n    command: /bin/sh\n"
+		l := &fakeLauncher{gate: make(chan struct{}), launchErr: errors.New("fork/exec /srv/" + secret + "/worker: no such file or directory")}
+		r := startWithSecrets(t, configureJobs(t, body, l), secret)
+		defer r.stop(t)
+		tick(time.Minute) // the launch waits at the gate
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		_ = reconfigureTo(t, ctx, r, l, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": "version: 1\n"})
+		cancel()
+		close(l.gate)
+		synctest.Wait()
+		if logs := r.logs.String(); strings.Contains(logs, secret) || !strings.Contains(logs, "could not start the job") {
+			t.Errorf("logs:\n%s", logs)
+		}
+	})
+}
+
+// Review of 3e-6c RC8 (lens-tests T2): of two runs at module Stop, only the
+// one still alive killWait before the deadline gets SIGKILL; the one that
+// ended on its stop signal gets nothing more.
+func TestStopKillsOnlyTheRunStillAlive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		other := strings.ReplaceAll(strings.ReplaceAll(stubbornJob, "name: tick", "name: tock"), "args: [job]", "args: [other]")
+		r := start(t, configureJobs(t, "version: 1\n"+stubbornJob+other[len("jobs:\n"):], l), "")
+		tick(time.Minute)
+		stubborn, polite := launchesOf(l, "job"), launchesOf(l, "other")
+		if len(stubborn) != 1 || len(polite) != 1 {
+			t.Fatalf("launches %v %v", stubborn, polite)
+		}
+		setStubborn(l.proc(stubborn[0]))
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		if err := r.in.Stop(ctx); err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if calls := l.proc(stubborn[0]).stopCalls(); len(calls) != 2 || calls[1].sig != syscall.SIGKILL {
+			t.Errorf("stubborn run: %+v", calls)
+		}
+		if calls := l.proc(polite[0]).stopCalls(); len(calls) != 1 || calls[0].sig != syscall.SIGTERM {
+			t.Errorf("run that ended on its signal: %+v", calls)
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// Review of 3e-6c RC8 (lens-tests T2): with little time left (under
+// 2*killWait) the stop signal keeps all of it; SIGKILL comes at the end.
+func TestStopWithLittleTimeLeftKillsAtTheEnd(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		r := start(t, configureJobs(t, "version: 1\n"+stubbornJob, l), "")
+		tick(time.Minute)
+		p := l.proc(0)
+		setStubborn(p)
+		ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+		defer cancel()
+		begin := time.Now()
+		_ = r.in.Stop(ctx) // the run may still be finishing at the deadline
+		if took := time.Since(begin); took != 150*time.Millisecond {
+			t.Errorf("Stop took %v", took)
+		}
+		if calls := p.stopCalls(); len(calls) != 2 || calls[0].sig != syscall.SIGTERM || calls[1].sig != syscall.SIGKILL {
+			t.Errorf("stops = %+v", calls)
+		}
+		synctest.Wait()
+		_ = r.dir.Close()
+	})
+}
+
+// Review of 3e-6c RC8 (lens-tests T5): a run that has ended counts as
+// ended when the deadline is reached at the same time (select picks at
+// random among ready cases).
+func TestWaitRunsCountsAnEndSeenWithTheDeadline(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	done := make(chan struct{})
+	close(done)
+	runs := []*jobRun{{done: done}}
+	for range 100 {
+		if left := waitRuns(ctx, runs); left != 0 {
+			t.Fatalf("%d runs left", left)
+		}
+	}
+}
+
+// Re-review of 3e-6c R2: a run that ended with status 0 before the
+// deadline kill reached it keeps its success, even if the kill flag was
+// set while its supervise had not looked yet.
+func TestKillAfterTheEndKeepsTheResult(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		r := start(t, configureJobs(t, "version: 1\n"+stubbornJob, l), "")
+		defer r.stop(t)
+		tick(time.Minute)
+		r.in.mu.Lock()
+		var run *jobRun
+		for _, v := range r.in.runs {
+			run = v
+		}
+		r.in.mu.Unlock()
+		if run == nil {
+			t.Fatal("no run")
+		}
+		run.killed.Store(true) // stopRunsWithin's flag, set as the process ends by itself
+		l.proc(0).end(executor.Exit{Code: 0}, nil)
+		synctest.Wait()
+		if evs := eventsOf(r.drain(), EventJobSucceeded); len(evs) != 1 {
+			t.Fatalf("succeeded events = %+v", evs)
+		}
 	})
 }

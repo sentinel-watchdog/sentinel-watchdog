@@ -340,6 +340,47 @@ func TestStopHonoursContext(t *testing.T) {
 	awaitGone(t, leaf)
 }
 
+// Review of 3e-6c RC9: a Stop that sends SIGKILL at once (an ended
+// context, as the supervisor's deadline kill) ends a program that ignores
+// its stop signal while another Stop still waits for it, and both return.
+func TestKillBesideAWaitingStop(t *testing.T) {
+	c := clock.NewFake(time.Unix(0, 0))
+	e := New(c)
+	t.Cleanup(e.Close)
+	var out syncBuffer
+	p, err := e.Start(context.Background(), helper(t, "stubborn", &out))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := leafPid(t, &out)
+	first := make(chan error, 1)
+	go func() {
+		_, err := p.Stop(context.Background(), syscall.SIGTERM, time.Hour)
+		first <- err
+	}()
+	// The first Stop has sent SIGTERM and waits on its hour (re-review of
+	// 3e-6c R4): the kill below runs beside it, not after it.
+	c.BlockUntilTimers(1)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := p.Stop(ctx, syscall.SIGKILL, 0); !errors.Is(err, context.Canceled) {
+		t.Fatalf("kill err = %v", err)
+	}
+	waitDone(t, p)
+	select {
+	case err := <-first:
+		if err != nil {
+			t.Errorf("the waiting Stop: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the waiting Stop did not return")
+	}
+	if exit := p.Exit(); exit.Signal != "SIGKILL" {
+		t.Errorf("exit = %+v", exit)
+	}
+	awaitGone(t, leaf)
+}
+
 // D-084 (2): when a leader exits on its own, what is left of its group is
 // killed, so nothing of a crashed program runs beside its replacement.
 func TestLeaderExitKillsTheGroup(t *testing.T) {

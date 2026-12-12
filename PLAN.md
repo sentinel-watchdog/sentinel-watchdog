@@ -245,10 +245,16 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
     no cleaned secret path in problems
   - [x] before 3e-6c, outside the audit: the VM matrix on Incus with
     OpenTofu and cloud-init, `task vm-up` and `task vm-down` (D-111)
-  - [ ] 3e-6c supervisor and executor
+  - [x] 3e-6c supervisor and executor: decimal account ids only, job
+    runs and services stopped together with a `SIGKILL` before the
+    deadline, a module stop deadline before the daemon's, launch errors
+    masked (D-113)
   - [ ] 3e-6d packages and release
   - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade
     rehearsal; then the tag v0.4.0
+- [ ] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that
+  sentineld waits for at shutdown (B-095, its own plan); the low audit
+  findings B-096, B-097, B-098, B-100, B-101 in one PR
 - [ ] 3e-7 v0.4.0 run for 14 days on two hosts, then tag v1.0.0
 
 ### Phase 4: Firewall module → v1.x · `todo`
