@@ -1004,3 +1004,9 @@ pattern, where it is used and why.
   golden file with an `-update` flag, the test never writes its sample:
   changing one is a deliberate edit a reviewer sees, and additions pass
   without one (D-108).
+- A named slice type with a method: `masker` in
+  [process.go](../internal/modules/supervisor/process.go) is `[][]string`,
+  lists of secrets, with a `mask` method. Its zero value masks nothing. A
+  launch adds its own list with `append(slices.Clip(m), own)`: `Clip`
+  makes the append allocate, so the launch never writes into the module's
+  backing array and the module's secrets are not copied (D-113).

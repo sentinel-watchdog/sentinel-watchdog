@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -429,6 +430,91 @@ func TestProcessOutputRedacted(t *testing.T) {
 	})
 }
 
+// Audit 3e-6 F10: a launch refused for its program or its output file
+// logs the error masked: a path built from a secret (${VAR}) shows no part
+// of the value.
+func TestPrepareErrorsAreMasked(t *testing.T) {
+	tests := []struct {
+		name string
+		// spoil makes the launch fail once Configure has checked the paths.
+		spoil func(t *testing.T, dir string)
+		want  Failure
+	}{
+		{"missing program", func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "bin", "worker")); err != nil {
+				t.Fatal(err)
+			}
+		}, FailureNotFound},
+		{"untrusted program", func(t *testing.T, dir string) {
+			if err := os.Chmod(filepath.Join(dir, "bin"), 0o777); err != nil {
+				t.Fatal(err)
+			}
+		}, FailureUntrusted},
+		{"missing output directory", func(t *testing.T, dir string) {
+			if err := os.RemoveAll(filepath.Join(dir, "out")); err != nil {
+				t.Fatal(err)
+			}
+		}, FailureOutput},
+	}
+	for _, tt := range tests {
+		// The value is a secret of the configuration, or only a value of
+		// the program's environment (review of 3e-6c RC10).
+		for _, via := range []string{"configuration", "environment"} {
+			t.Run(tt.name+" via "+via, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					const secret = "zq-secret-dir"
+					dir := filepath.Join(t.TempDir(), secret)
+					for _, sub := range []string{"bin", "out"} {
+						if err := os.MkdirAll(filepath.Join(dir, sub), 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					prog := filepath.Join(dir, "bin", "worker")
+					if err := os.WriteFile(prog, []byte("#!/bin/sh\n"), 0o755); err != nil {
+						t.Fatal(err)
+					}
+					body := "version: 1\nservices:\n  - name: worker\n    command: " + prog +
+						"\n    output: {file: " + filepath.Join(dir, "out", "out.log") + "}\n"
+					l := &fakeLauncher{}
+					in, err := configureProcs(t, map[string]string{"supervisor/a.yaml": body}, l)
+					if err != nil {
+						t.Skipf("the temporary directory is not trusted here: %v", err)
+					}
+					if via == "environment" {
+						// Only the launch knows the value: the module's list
+						// does not hold it, as after a reload that dropped
+						// it (re-review of 3e-6c R5).
+						r := start(t, in, "")
+						defer r.stop(t)
+						synctest.Wait()
+						tt.spoil(t, dir)
+						pr := in.services[0].def.Process
+						pr.Env = append(slices.Clip(pr.Env), "T="+secret)
+						before := len(r.logs.String())
+						if _, _, f := in.prepareProgram(pr, withEnvMasked(in.redactor(), pr.Env), "service", "worker", ""); f != tt.want {
+							t.Errorf("failure %q", f)
+						}
+						if logs := r.logs.String()[before:]; strings.Contains(logs, secret) || !strings.Contains(logs, "[REDACTED]") {
+							t.Errorf("logs:\n%s", logs)
+						}
+						return
+					}
+					tt.spoil(t, dir)
+					r := startWithSecrets(t, in, secret)
+					defer r.stop(t)
+					synctest.Wait()
+					if s := statusOf(t, in, "worker"); s.LastFailure != string(tt.want) || l.launches() != 0 {
+						t.Errorf("%d launches, %+v", l.launches(), s)
+					}
+					if logs := r.logs.String(); strings.Contains(logs, secret) || !strings.Contains(logs, "[REDACTED]") {
+						t.Errorf("logs:\n%s", logs)
+					}
+				})
+			})
+		}
+	}
+}
+
 // D-009: an output file that cannot be opened is output_failed, and no
 // process starts; one that can is the sink of both streams.
 func TestProcessOutputFile(t *testing.T) {
@@ -474,11 +560,29 @@ func TestProcessOutputLost(t *testing.T) {
 	})
 }
 
+// Audit 3e-6 F5: a configuration secret that contains the process's own
+// environment value is masked whole in its output. Masking the
+// environment first left "XYZ-" and "-ABC" around the placeholder, which
+// the configuration's secret then no longer matched.
+func TestProcessOutputMasksASecretAroundItsEnvironment(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{output: []string{"webhook XYZ-literal-secret-42-ABC end"}}
+		in := mustConfigureProcs(t, map[string]string{"supervisor/a.yaml": workerService}, l)
+		r := startWithSecrets(t, in, "XYZ-literal-secret-42-ABC")
+		defer r.stop(t)
+		synctest.Wait()
+		if logs := r.logs.String(); strings.Contains(logs, "XYZ-") || strings.Contains(logs, "-ABC") ||
+			!strings.Contains(logs, "webhook [REDACTED] end") {
+			t.Errorf("logs:\n%s", logs)
+		}
+	})
+}
+
 // Review 3b-2 R4: a configuration secret inside a longer environment value
 // (and the reverse) does not leave the rest of the longer one exposed.
 func TestProcessRedactorMasksOverlappingSources(t *testing.T) {
 	ss := []*service{{def: Service{Process: Process{Env: []string{"TOKEN=prefix-private-token", "SHORT=priv"}}}}}
-	r := processRedactor([]string{"prefix", "x-prefix-private-token-y"}, ss, nil)
+	r := processRedactor([]string{"prefix", "x-prefix-private-token-y"}, ss, nil).mask
 	for in, want := range map[string]string{
 		"prefix-private-token":     "[REDACTED]",
 		"x-prefix-private-token-y": "[REDACTED]",
@@ -629,8 +733,54 @@ func TestConcurrentLaunchesRespectGroupLimit(t *testing.T) {
 // secrets leave nothing of either.
 func TestProcessRedactorMasksCrossingSecrets(t *testing.T) {
 	ss := []*service{{def: Service{Process: Process{Env: []string{"TOKEN=private-token"}}}}}
-	r := processRedactor([]string{"prefix-private"}, ss, nil)
+	r := processRedactor([]string{"prefix-private"}, ss, nil).mask
 	if got := r("prefix-private-token"); got != "[REDACTED]" {
 		t.Fatalf("secret partially exposed: %q", got)
+	}
+}
+
+// Review of 3e-6c RC4: a launch's masker keeps the module's list as it is
+// and adds the program's own values beside it: copying the whole list per
+// launch costs memory for every process that runs, output or not.
+func TestLaunchMaskerSharesTheModuleList(t *testing.T) {
+	env := make([]string, 0, 20000)
+	for i := range 20000 {
+		env = append(env, fmt.Sprintf("K%d=value-%06d", i, i))
+	}
+	module := processRedactor(nil, []*service{{def: Service{Process: Process{Env: env}}}}, nil)
+	own := []string{"OWN=launch-own-value"}
+	const launches = 10
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	kept := make([]masker, 0, launches)
+	for range launches {
+		kept = append(kept, withEnvMasked(module, own))
+	}
+	runtime.ReadMemStats(&after)
+	if perLaunch := (after.TotalAlloc - before.TotalAlloc) / launches; perLaunch > 64<<10 {
+		t.Errorf("%d bytes per launch: the module's list was copied", perLaunch)
+	}
+	if got := kept[0].mask("x launch-own-value value-000042 y"); got != "x [REDACTED] [REDACTED] y" {
+		t.Errorf("masked %q", got)
+	}
+}
+
+// B-029 (code-review-2 R4 of 3e-6c): equal values of the same length are
+// kept once, so each output line is scanned once per distinct secret.
+func TestProcessRedactorKeepsEachSecretOnce(t *testing.T) {
+	ss := []*service{{def: Service{Process: Process{Env: []string{"A=tok-1111", "B=tok-2222", "C=tok-1111"}}}}}
+	m := processRedactor([]string{"tok-2222", "tok-1111"}, ss, nil)
+	if len(m) != 1 || !slices.Equal(m[0], []string{"tok-1111", "tok-2222"}) {
+		t.Errorf("masker = %q", m)
+	}
+}
+
+// Re-review of 3e-6c R3: a launch adds only the environment values the
+// module's list does not hold, so no secret is searched twice per line.
+func TestLaunchMaskerKeepsEachSecretOnce(t *testing.T) {
+	ss := []*service{{def: Service{Process: Process{Env: []string{"A=tok-1111"}}}}}
+	m := withEnvMasked(processRedactor(nil, ss, nil), []string{"A=tok-1111", "B=tok-3333"})
+	if len(m) != 2 || !slices.Equal(m[0], []string{"tok-1111"}) || !slices.Equal(m[1], []string{"tok-3333"}) {
+		t.Errorf("masker = %q", m)
 	}
 }

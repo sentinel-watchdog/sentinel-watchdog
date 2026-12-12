@@ -139,22 +139,29 @@ func redactURL(u *url.URL) {
 // another ("prefix-private" and "private-token" in "prefix-private-token",
 // review 3b-2 R4). Each secret costs time linear in len(s)+len(secret),
 // overlapping occurrences included (KMP).
-func Text(s string, secrets ...string) string {
+func Text(s string, secrets ...string) string { return TextSets(s, secrets) }
+
+// TextSets is Text over the union of sets, without joining them: a caller
+// that adds a few values to a large list shared by many keeps one copy of
+// that list (review of 3e-6c RC4).
+func TextSets(s string, sets ...[]string) string {
 	var covered []bool // allocated on the first match
-	for _, sec := range secrets {
-		if len(sec) < MinSecretLen || len(sec) > len(s) {
-			continue
+	for _, secrets := range sets {
+		for _, sec := range secrets {
+			if len(sec) < MinSecretLen || len(sec) > len(s) {
+				continue
+			}
+			end := 0 // covered[:end] is already marked for this secret
+			forEachMatch(s, sec, func(at int) {
+				if covered == nil {
+					covered = make([]bool, len(s))
+				}
+				for j := max(at, end); j < at+len(sec); j++ {
+					covered[j] = true
+				}
+				end = at + len(sec)
+			})
 		}
-		end := 0 // covered[:end] is already marked for this secret
-		forEachMatch(s, sec, func(at int) {
-			if covered == nil {
-				covered = make([]bool, len(s))
-			}
-			for j := max(at, end); j < at+len(sec); j++ {
-				covered[j] = true
-			}
-			end = at + len(sec)
-		})
 	}
 	if covered == nil {
 		return s

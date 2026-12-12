@@ -66,6 +66,7 @@ type testModule struct {
 	startBlock        chan struct{} // Start waits for it, ignoring ctx
 	onStart           func()        // called at the beginning of Start
 	startDeadline     time.Time     // the deadline of Start's context, if any
+	stopDeadline      time.Time     // the deadline of Stop's context, if any
 	route             []string
 	routePanics       bool
 	rt                module.Runtime
@@ -97,8 +98,9 @@ func (m *testModule) Start(ctx context.Context, rt module.Runtime) error {
 	return m.startErr
 }
 
-func (m *testModule) Stop(context.Context) error {
+func (m *testModule) Stop(ctx context.Context) error {
 	m.rec.add("stop " + m.name)
+	m.stopDeadline, _ = ctx.Deadline()
 	if m.stopBlock != nil {
 		<-m.stopBlock
 	}
@@ -663,4 +665,27 @@ func copyPrivate(t *testing.T, src string) string {
 		t.Fatalf("copy %s: %d files, %v", src, copied, err)
 	}
 	return dir
+}
+
+// Review of 3e-6c RC1: module Stop's context ends a little before the
+// daemon gives up on the call (min(share/4, 1s)), as Reconfigure's does: a
+// module can kill what does not stop (audit 3e-6 F6) and still report it
+// within its share. Before, the context had no deadline.
+func TestStopGivesTheModuleADeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := &testModule{name: "alpha"}
+		h := newHarness(t, m)
+		if err := h.d.Start(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		begin := time.Now()
+		if err := h.d.Stop(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		// shutdown_timeout 8s less a quarter kept for the last deliveries:
+		// a 6s share; the module's context ends 1s before it.
+		if want := begin.Add(5 * time.Second); !m.stopDeadline.Equal(want) {
+			t.Errorf("Stop's deadline %v, want %v", m.stopDeadline, want)
+		}
+	})
 }

@@ -400,7 +400,7 @@ func TestLogsWithoutARunner(t *testing.T) {
 // line by line never holds the whole value.
 func TestProcessRedactorMasksLinesOfASecret(t *testing.T) {
 	const key = "-----BEGIN KEY-----\r\nbase64body0123\nno\n-----END KEY-----"
-	r := processRedactor([]string{"cfg-first\ncfg-second"}, []*service{{def: Service{Process: Process{Env: []string{"KEY=" + key}}}}}, nil)
+	r := processRedactor([]string{"cfg-first\ncfg-second"}, []*service{{def: Service{Process: Process{Env: []string{"KEY=" + key}}}}}, nil).mask
 	tests := []struct{ in, want string }{
 		{key, "[REDACTED]"},
 		{"a -----BEGIN KEY----- b", "a [REDACTED] b"},

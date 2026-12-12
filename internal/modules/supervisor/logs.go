@@ -41,7 +41,7 @@ func (in *instance) logs(ctx context.Context, args jsontext.Value) (any, *api.Er
 	}
 	in.mu.Lock()
 	target, apiErr := in.readTargetLocked(name)
-	redact := in.redact
+	redact := in.redact.mask
 	in.mu.Unlock()
 	if apiErr != nil {
 		return nil, apiErr

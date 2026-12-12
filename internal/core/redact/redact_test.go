@@ -155,3 +155,12 @@ func TestTextRepetitiveWorkBudget(t *testing.T) {
 		t.Errorf("took %s", d)
 	}
 }
+
+// TextSets masks the union of its lists in one pass: secrets that cross
+// from one list to the other are masked whole (review of 3e-6c RC4).
+func TestTextSets(t *testing.T) {
+	got := TextSets("a prefix-private-token b", []string{"prefix-private"}, nil, []string{"private-token"})
+	if got != "a "+Placeholder+" b" {
+		t.Errorf("TextSets = %q", got)
+	}
+}

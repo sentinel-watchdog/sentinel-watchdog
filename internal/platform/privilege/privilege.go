@@ -105,6 +105,17 @@ func parseID(s string) (id uint32, numeric bool, err error) {
 	return uint32(n), true, nil
 }
 
+// accountID returns the id of an account file entry, which must be a
+// decimal id: os/user returns the field as written, and anything else
+// ("-1", "+5") would otherwise become id 0, root (audit 3e-6 F1).
+func accountID(s string) (uint32, error) {
+	id, numeric, err := parseID(s)
+	if err != nil || !numeric {
+		return 0, ErrBadID
+	}
+	return id, nil
+}
+
 func systemUser(name string) (uint32, uint32, error) {
 	u, err := user.Lookup(name)
 	if err != nil {
@@ -114,13 +125,18 @@ func systemUser(name string) (uint32, uint32, error) {
 		}
 		return 0, 0, errLookup // the error may quote the name or a line of the file
 	}
-	uid, _, err := parseID(u.Uid)
+	return userIDs(u)
+}
+
+// userIDs returns the uid and primary gid of an entry of /etc/passwd.
+func userIDs(u *user.User) (uid, gid uint32, err error) {
+	uid, err = accountID(u.Uid)
 	if err != nil {
-		return 0, 0, ErrBadID
+		return 0, 0, err
 	}
-	gid, _, err := parseID(u.Gid)
+	gid, err = accountID(u.Gid)
 	if err != nil {
-		return 0, 0, ErrBadID
+		return 0, 0, err
 	}
 	return uid, gid, nil
 }
@@ -134,9 +150,10 @@ func systemGroup(name string) (uint32, error) {
 		}
 		return 0, errLookup
 	}
-	gid, _, err := parseID(g.Gid)
-	if err != nil {
-		return 0, ErrBadID
-	}
-	return gid, nil
+	return groupID(g)
+}
+
+// groupID returns the gid of an entry of /etc/group.
+func groupID(g *user.Group) (uint32, error) {
+	return accountID(g.Gid)
 }
