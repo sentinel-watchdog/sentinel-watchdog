@@ -24,7 +24,7 @@ turned into tests, AI agents, when a human must review) is in
 | Go | 1.27.5 or later (the `go` line of `go.mod`, D-112) | everything |
 | [Task](https://taskfile.dev) | v3 | task runner (`Taskfile.yml`) |
 | [golangci-lint](https://golangci-lint.run) | v2.15.0, run by `task lint` and `task fmt` with `go run` (CI uses golangci-lint-action at the same version); an installed copy is only for editors | lint and import formatting |
-| Docker (local or remote engine) | any recent | `task test-linux`, `task dev-shell`, the dev container, `task test-package-scripts`, `task package-verify`, `task package-lint` |
+| Docker (local or remote engine) | any recent | `task test-linux`, `task dev-shell`, the dev container, `task test-package-scripts`, `task test-package-verify`, `task package-verify`, `task package-lint` |
 | [uv](https://docs.astral.sh/uv/) | any recent | `task lint-actions` (runs zizmor with `uvx`) |
 | [gh](https://cli.github.com) | any recent | `task labels`, pull requests |
 | [OpenTofu](https://opentofu.org) and [Incus](https://linuxcontainers.org/incus/) | OpenTofu 1.10 or later, Incus 6.0 or later, on a Linux amd64 host: this machine or one reached over ssh | `task vm-up`, `task vm-down` (the VM matrix); the provider `lxc/incus` is pinned in `tests/vm/.terraform.lock.hcl` |
@@ -48,7 +48,8 @@ turned into tests, AI agents, when a human must review) is in
 | `task test-package-scripts` | The package scripts (`packaging/scripts`) against stubbed system commands, as root in throwaway Debian and Alpine containers (`tests/packaging/scripts_test.sh`), and the package version table (`tests/packaging/version_test.sh`, checked with `apk version` and `dpkg --compare-versions`); `--network none` |
 | `task lint-shell` | ShellCheck and shfmt (both pinned) on the package scripts and the test scripts; part of `task check` |
 | `task lint-docs` | No em or en dash in text files; every relative link, `#anchor`, and absolute link to `blob/main`, `tree/main`, or `raw.githubusercontent.com/.../main/` in Markdown files resolves against the tree, and `README.md` and `CHANGELOG.md` (shipped in packages) use no relative links except `#anchor` (`tests/docs/lint.go`); part of `task check` |
-| `task package-verify` | After `task snapshot`: each package's files, owners, modes, configuration file, the script bound to each event, architecture, version, build host and time, against the list written in `tests/packaging/verify_packages.sh`; in the image of `tests/packaging/Dockerfile` |
+| `task package-verify` | After `task snapshot`: each package's files, owners, modes, configuration file, the script bound to each event and no other (RPM scriptlets and triggers, DEB control members), architecture, version, build host and time, against the list written in `tests/packaging/verify_packages.sh`; in the image of `tests/packaging/Dockerfile` |
+| `task test-package-verify` | The checks of `package-verify` that refuse extra package scripts, on small RPM and DEB packages built from the repository's scripts with one change each (`tests/packaging/verify_packages_test.sh`); same image |
 | `task package-lint` | lintian and rpmlint on the packages; errors fail. Overrides and filters, each with its reason, are in `packaging/debian/lintian-overrides` and `tests/packaging/rpmlint.toml`; the remaining warnings are listed below |
 | `task package-pair`, `SENTINEL_DISPOSABLE_HOST=1 task test-package HOST=… [SSH_CONFIG=…]` | The package lifecycle on a disposable VM (`tests/packaging/lifecycle.sh`): two versions from `package-pair` installed, upgraded running and stopped, removed and purged with the VM's package manager and init system. It deletes `/etc/sentinel` and `/var/lib/sentinel` on the VM and refuses a host that already has them. Never on a shared or production host |
 | `task cover` | Coverage report in `coverage.html` |
@@ -215,8 +216,8 @@ Workflows in `.github/workflows/`:
 
 | Workflow | Jobs | When |
 |---|---|---|
-| `ci.yml` | `lint` (gofmt, vet, tidy, golangci-lint, shell and docs lint), `test (amd64)` and `test (arm64)` (native runners, unit and race tests), `build (linux/amd64)`, `build (linux/arm64)`, `release snapshot` (`task snapshot`, `task test-release`, `task test-package-scripts`, `task package-verify`; uploads the archives, packages, SBOMs and checksums for 7 days), `reproducible build` (`task reproduce`), `govulncheck`, `workflow lint` (actionlint, zizmor), and the aggregate `ci-ok` | pull requests, pushes to `main`, manual |
-| `release.yml` | `build` (tag check, `task release-build`, `task package-verify`), `sign` (cosign, build provenance), `publish draft` ([Releasing](#releasing), D-103) | tags `v*` |
+| `ci.yml` | `lint` (gofmt, vet, tidy, golangci-lint, shell and docs lint), `test (amd64)` and `test (arm64)` (native runners, unit and race tests), `build (linux/amd64)`, `build (linux/arm64)`, `release snapshot` (`task snapshot`, `task test-release`, `task test-package-scripts`, `task test-package-verify`, `task package-verify`; uploads the archives, packages, SBOMs and checksums for 7 days), `reproducible build` (`task reproduce`), `govulncheck`, `workflow lint` (actionlint, zizmor), and the aggregate `ci-ok` | pull requests, pushes to `main`, manual |
+| `release.yml` | `build` (tag check, `task release-build`, `task package-verify`), `sign` (the tag's twelve files, cosign, build provenance), `publish draft` ([Releasing](#releasing), D-103) | tags `v*` |
 | `fuzz.yml` | every `Fuzz*` target for 60 s; a failing input is an artifact for 14 days: commit it under its package's `testdata/fuzz/` with the fix. The corpus is kept in the Actions cache | nightly, manual; not in `ci-ok` |
 | `codeql.yml` | CodeQL for Go and for the workflows (`security-and-quality` queries) | pull requests to `main`, pushes to `main`, weekly, manual |
 | `scorecard.yml` | OpenSSF Scorecard, results in code scanning and on the public API | pushes to `main`, weekly, ruleset changes, manual |
@@ -272,7 +273,12 @@ deleted, so a mistake costs a version number.
 If a job fails: `build` refuses a tag that is not vX.Y.Z, does not match
 the checkout, is not on `main` or shares its commit with another tag; fix
 the cause and use the next version, on a new commit if the old one has a tag.
-After a failed `sign` or `publish draft`, re-run the failed jobs; `publish
+`sign` refuses files that are not exactly the twelve the tag must have
+(two tarballs, two DEB, two RPM, two APK, four SBOMs; D-114): a change of
+file names in `.goreleaser.yaml` needs the same change in `release.yml` and
+`tests/packaging/release_workflow_test.sh`. A re-run cannot fix this
+refusal: fix it on `main` and use the next version. After any other failure
+of `sign` or `publish draft`, re-run the failed jobs; `publish
 draft` refuses when the tag already has a release, so delete an incomplete
 draft first. The jobs' files expire after 7 days: later, re-run all jobs,
 which gives the same files with a new signature. Every

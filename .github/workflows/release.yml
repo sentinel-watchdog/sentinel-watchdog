@@ -87,7 +87,24 @@ jobs:
       - name: Check that the files are exactly those in checksums.txt
         run: |
           cd assets
+          # checksums.txt must list the tag's twelve files, written here by
+          # hand: a build that drops, adds or renames one is not signed.
+          # The bytes are the build's (D-103 (8), D-114).
+          tag_re='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
+          if [[ ! "${GITHUB_REF_NAME}" =~ ${tag_re} ]]; then
+            echo "'${GITHUB_REF_NAME}' is not vX.Y.Z" >&2
+            exit 1
+          fi
+          v=${GITHUB_REF_NAME#v}
+          for arch in amd64:x86_64 arm64:aarch64; do
+            go=${arch%%:*} rpm=${arch#*:}
+            printf '%s\n' "sentinel-watchdog_${v}_linux_${go}.tar.gz" \
+              "sentinel-watchdog_${v}_${go}.deb" "sentinel-watchdog-${v}-1.${rpm}.rpm" \
+              "sentinel-watchdog_${v}_${rpm}.apk" "sentineld_${v}_linux_${go}.cdx.json" \
+              "sentinelctl_${v}_linux_${go}.cdx.json"
+          done | LC_ALL=C sort > "${RUNNER_TEMP}/release"
           awk '{ print $2 }' checksums.txt | LC_ALL=C sort > "${RUNNER_TEMP}/want"
+          diff "${RUNNER_TEMP}/release" "${RUNNER_TEMP}/want"
           find . -mindepth 1 ! -path ./checksums.txt | sed 's|^\./||' | LC_ALL=C sort > "${RUNNER_TEMP}/have"
           diff "${RUNNER_TEMP}/want" "${RUNNER_TEMP}/have"
           sha256sum --strict --check checksums.txt

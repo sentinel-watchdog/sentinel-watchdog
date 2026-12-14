@@ -159,6 +159,16 @@ uses [Semantic Versioning](https://semver.org/).
   (`encoding/json`), GO-2026-7049 and GO-2026-7051 (`net/http`),
   GO-2026-7052 (`net/http/httputil`, `net/http/internal/http2`); `go.mod`
   now names the exact Go release (D-112).
+- The release workflow signs `checksums.txt` only when it lists exactly
+  the twelve files a tag `vX.Y.Z` must have: a build that drops, adds or
+  renames a file, or a tag of another form, is refused before signing
+  (Phase 3e-6d, D-114).
+- `task package-verify` refuses an RPM with a scriptlet other than the
+  four of the package scripts (`%pretrans`, `%verifyscript`, a program
+  without a body ...), with triggers or file triggers, and a DEB with a
+  control member other than `control`, `md5sums`, `conffiles` and the four
+  maintainer scripts; `task test-package-verify` tests it on small built
+  packages, in CI.
 
 ## [0.3.1] - 2026-11-24
 

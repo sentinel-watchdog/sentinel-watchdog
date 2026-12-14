@@ -136,6 +136,8 @@ jobs:
       # containers on the runner's Docker engine (D-102).
       - name: Test the package scripts
         run: go run "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}" test-package-scripts
+      - name: Test the package checker
+        run: go run "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}" test-package-verify
       - name: Verify the packages
         run: go run "github.com/go-task/task/v3/cmd/task@${TASK_VERSION}" package-verify
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
