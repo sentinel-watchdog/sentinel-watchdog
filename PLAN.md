@@ -249,7 +249,8 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
     runs and services stopped together with a `SIGKILL` before the
     deadline, a module stop deadline before the daemon's, launch errors
     masked (D-113)
-  - [ ] 3e-6d packages and release
+  - [x] 3e-6d packages and release: only the tag's twelve files signed,
+    no package script or trigger beyond those of D-102 (D-114)
   - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade
     rehearsal; then the tag v0.4.0
 - [ ] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that

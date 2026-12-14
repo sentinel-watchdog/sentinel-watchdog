@@ -132,6 +132,15 @@ $DEB_ONLY" "$work/list"
 	same_script "$name" postinst "$SCRIPTS/deb/postinst" "$work/ctl/postinst"
 	same_script "$name" prerm "$SCRIPTS/deb/prerm" "$work/ctl/prerm"
 	same_script "$name" postrm "$SCRIPTS/deb/postrm" "$work/ctl/postrm"
+	# Any other member could run as root (config) or hook another
+	# package's events (triggers): refused (F12).
+	local member
+	while IFS= read -r member; do
+		case $member in
+			control | md5sums | conffiles | preinst | postinst | prerm | postrm) ;;
+			*) fail "$name: unexpected control member $member" ;;
+		esac
+	done < <(find "$work/ctl" -mindepth 1 -printf '%P\n')
 	rm -rf "$work/fs" && mkdir "$work/fs"
 	dpkg-deb -x "$pkg" "$work/fs"
 	check_fs "$name" "$work/fs" "$arch" systemd
@@ -142,6 +151,38 @@ $DEB_ONLY" "$work/list"
 
 # rpm_script <file> <tag>: the body rpm stored for a scriptlet.
 rpm_script() { rpm -qp --nosignature --qf "%{$2}" "$1"; }
+
+# check_rpm_scripts <name> <file>: the package has the four scriptlets of
+# D-102, each the repository's script for /bin/sh, and nothing else that
+# rpm runs (F12). Each slot is compared on its own, since a body could
+# carry text that reads like another slot in a listing; then the listing
+# of every slot this rpm knows (%pretrans, %verifyscript, a program without
+# a body ...) must hold only those four, and triggers and file triggers,
+# listed apart, must be absent. This catches packaging mistakes; it does
+# not stop a compromised build, which could change the binaries (D-114).
+check_rpm_scripts() {
+	local name=$1 pkg=$2 pair tag out
+	for pair in PREIN:preinstall.sh POSTIN:rpm/post PREUN:rpm/preun POSTUN:rpm/postun; do
+		tag=${pair%%:*}
+		rpm_script "$pkg" "$tag" >"$work/script"
+		same_script "$name" "$tag" "$SCRIPTS/${pair#*:}" "$work/script"
+		out=$(rpm -qp --nosignature --qf "%{${tag}PROG}" "$pkg")
+		[[ $out == /bin/sh ]] || fail "$name: $tag interpreter $out"
+	done
+	for pair in preinstall:preinstall.sh postinstall:rpm/post preuninstall:rpm/preun postuninstall:rpm/postun; do
+		echo "${pair%%:*} scriptlet (using /bin/sh):"
+		cat "$SCRIPTS/${pair#*:}"
+		echo
+	done >"$work/scripts-want"
+	rpm -qp --nosignature --scripts "$pkg" >"$work/scripts-got"
+	diff -u "$work/scripts-want" "$work/scripts-got" >"$work/diff" \
+		|| fail "$name: scriptlets are not the four of the package scripts:
+$(cat "$work/diff")"
+	out=$(rpm -qp --nosignature --triggers "$pkg")
+	[[ -z $out ]] || fail "$name: triggers: $out"
+	out=$(rpm -qp --nosignature --filetriggers "$pkg")
+	[[ -z $out ]] || fail "$name: file triggers: $out"
+}
 
 check_rpm() { # <file> <arch>
 	local pkg=$1 arch=$2 name want
@@ -162,13 +203,7 @@ $RPM_ONLY" "$work/list"
 	# "l" marks the license.
 	q '[%{FILEFLAGS:fflags}|%{FILENAMES}\n]' | awk -F'|' '$1 != "" && $1 != "l" {print $1, $2}' >"$work/flags"
 	[[ $(cat "$work/flags") == "cn /etc/sentinel/sentinel.yaml" ]] || fail "$name: file flags: $(cat "$work/flags")"
-	local tag file
-	for pair in PREIN:preinstall.sh POSTIN:rpm/post PREUN:rpm/preun POSTUN:rpm/postun; do
-		tag=${pair%%:*} file=${pair#*:}
-		rpm_script "$pkg" "$tag" >"$work/script"
-		same_script "$name" "$tag" "$SCRIPTS/$file" "$work/script"
-		[[ $(q "%{${tag}PROG}") == /bin/sh ]] || fail "$name: $tag interpreter $(q "%{${tag}PROG}")"
-	done
+	check_rpm_scripts "$name" "$pkg"
 	rm -rf "$work/fs" && mkdir "$work/fs"
 	(cd "$work/fs" && rpm2cpio "$pkg" | cpio -idm --quiet)
 	check_fs "$name" "$work/fs" "$arch" systemd

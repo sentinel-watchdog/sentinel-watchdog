@@ -376,6 +376,16 @@ tasks:
         -e SENTINEL_PKG_VERSION -e SOURCE_DATE_EPOCH sentinel-package-tools
         sh -c 'mkdir -p /tmp/src && tar -xf - -C /tmp/src && bash /tmp/src/tests/packaging/verify_packages.sh /tmp/src /tmp/src/dist'
 
+  test-package-verify:
+    desc: Test package-verify's refusal of extra package scripts (RPM scriptlets and triggers, DEB control members) on tiny packages built in the image of tests/packaging/Dockerfile (F12)
+    deps: [package-tools]
+    vars:
+      SOURCES: "{{.TREE}} -- packaging deploy tests/packaging configs/examples | {{.TAR}}"
+    cmds:
+      - >-
+        {{.SOURCES}} | docker run --rm -i --network none sentinel-package-tools
+        sh -c 'mkdir -p /tmp/src && tar -xf - -C /tmp/src && bash /tmp/src/tests/packaging/verify_packages_test.sh /tmp/src'
+
   package-lint:
     desc: Lint the packages in dist/ with lintian (deb) and rpmlint (rpm) in the package tools image; errors fail, warnings are listed (D-102)
     deps: [package-tools]
@@ -571,8 +581,8 @@ tasks:
       SH_FILES:
         sh: "{{.TREE}} -- packaging/scripts packaging/pkg-version.sh packaging/check-release-tag.sh tests/packaging tests/fuzz tests/docs 'tests/vm/*.sh' tests/tasks deploy/openrc | tr '\\0' '\\n' | grep -v -e Dockerfile -e '\\.toml$' -e '\\.go$'"
     cmds:
-      - '"{{.SHELLCHECK}}" -s sh $(echo "{{.SH_FILES}}" | grep -v -e verify_packages.sh -e release_workflow_test.sh)'
-      - '"{{.SHELLCHECK}}" tests/packaging/verify_packages.sh tests/packaging/release_workflow_test.sh'
+      - '"{{.SHELLCHECK}}" -s sh $(echo "{{.SH_FILES}}" | grep -v -e verify_packages.sh -e verify_packages_test.sh -e release_workflow_test.sh)'
+      - '"{{.SHELLCHECK}}" tests/packaging/verify_packages.sh tests/packaging/verify_packages_test.sh tests/packaging/release_workflow_test.sh'
       - go run mvdan.cc/sh/v3/cmd/shfmt@{{.SHFMT_VERSION}} -ci -bn -d {{.SH_FILES | catLines}}
 
   check:

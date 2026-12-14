@@ -137,8 +137,8 @@ the `operate` tier and is audited (D-099).
 | CI | GitHub Actions pinned by commit SHA, least-privilege tokens, workflow lint (actionlint, zizmor) |
 | Scanning | govulncheck in CI, CodeQL, OpenSSF Scorecard, Dependabot for Go modules and actions |
 | Builds | static, `-trimpath`, reproducible from the commit (same commit, same bytes) |
-| Snapshot artifacts | every CI run: tarballs, DEB, RPM and APK packages, SHA-256 checksums, CycloneDX SBOM per binary (D-079, D-102); packages checked for contents, modes and scripts (`task package-verify`) |
-| Signatures, provenance | release workflow (D-103): `checksums.txt` signed keyless with cosign, build provenance for it and every file it lists, in jobs that run no repository code; packages carry no signature of their own and are verified through the checksums (D-102, [install](install.md#verify-a-release)) |
+| Snapshot artifacts | every CI run: tarballs, DEB, RPM and APK packages, SHA-256 checksums, CycloneDX SBOM per binary (D-079, D-102); packages checked for contents, modes and scripts, with no other script or trigger (`task package-verify`) |
+| Signatures, provenance | release workflow (D-103): `checksums.txt` signed keyless with cosign, build provenance for it and every file it lists, in jobs that run no repository code; `checksums.txt` is signed only when it lists exactly the twelve files the tag must have (D-114); the signature vouches for the workflow and tag, not against a compromised build tool (D-103); packages carry no signature of their own and are verified through the checksums (D-102, [install](install.md#verify-a-release)) |
 | Published releases | from v0.3.1 (Phase 3d), each checked by the maintainer as a draft first; the tags before it have no files |
 
 A snapshot checksum shows that a file is the one CI produced, not who

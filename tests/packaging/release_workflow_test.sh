@@ -47,9 +47,26 @@ esac
 STUB
 chmod 0755 "$work/stub/gh"
 
-# fresh <"" or bundle>: a new directory for one case, with its files in
-# $assets; with "bundle", the signature too.
+# The files of release v0.3.1 as published, checksums.txt and its signature
+# left out: the list sign requires for the tag v0.3.1.
+readonly RELEASE_FILES="sentinel-watchdog-0.3.1-1.aarch64.rpm
+sentinel-watchdog-0.3.1-1.x86_64.rpm
+sentinel-watchdog_0.3.1_aarch64.apk
+sentinel-watchdog_0.3.1_amd64.deb
+sentinel-watchdog_0.3.1_arm64.deb
+sentinel-watchdog_0.3.1_linux_amd64.tar.gz
+sentinel-watchdog_0.3.1_linux_arm64.tar.gz
+sentinel-watchdog_0.3.1_x86_64.apk
+sentinelctl_0.3.1_linux_amd64.cdx.json
+sentinelctl_0.3.1_linux_arm64.cdx.json
+sentineld_0.3.1_linux_amd64.cdx.json
+sentineld_0.3.1_linux_arm64.cdx.json"
+
+# fresh <"" or bundle> [version]: a new directory for one case, with the
+# release's files (named for version, 0.3.1 by default) and checksums.txt
+# in $assets; with "bundle", the signature too.
 fresh() {
+	local version=${2:-0.3.1} f
 	run=$(mktemp -d "$work/run.XXXXXX")
 	assets=$run/assets
 	mkdir "$assets" "$run/temp"
@@ -61,11 +78,26 @@ STUB
 	chmod 0755 "$run/temp/cosign"
 	(
 		cd "$assets"
-		echo a >a.deb
-		echo b >b.rpm
-		sha256sum a.deb b.rpm >checksums.txt
+		while IFS= read -r f; do
+			f=${f//0.3.1/$version}
+			echo "$f" >"$f"
+			sha256sum "$f" >>checksums.txt
+		done <<<"$RELEASE_FILES"
 	)
 	[ "$1" != bundle ] || echo '{}' >"$assets/checksums.txt.sigstore.json"
+}
+
+# listed <file>: adds a file with its line in checksums.txt, as a build that
+# made one more file would.
+listed() {
+	(cd "$assets" && echo x >"$1" && sha256sum "$1" >>checksums.txt)
+}
+
+# unlisted <file>: removes a file and its line, as a build that skipped it.
+unlisted() {
+	rm "$assets/$1"
+	grep -vF -e "  $1" "$assets/checksums.txt" >"$run/temp/list" || true
+	mv "$run/temp/list" "$assets/checksums.txt"
 }
 
 # expect <ok|error> <case> <script> [VAR=value ...]
@@ -75,7 +107,7 @@ expect() {
 	(
 		cd "$run"
 		env PATH="$work/stub:$PATH" RUNNER_TEMP="$run/temp" \
-			GITHUB_REPOSITORY=o/r GITHUB_REF=refs/tags/v0.3.1 \
+			GITHUB_REPOSITORY=o/r GITHUB_REF=refs/tags/v0.3.1 GITHUB_REF_NAME=v0.3.1 \
 			GITHUB_SERVER_URL=https://github.com TAG=v0.3.1 "$@" \
 			bash --noprofile --norc -eo pipefail "$work/$script"
 	) >"$work/out" 2>&1 || got=error
@@ -104,10 +136,10 @@ for script in sign.sh publish.sh; do
 	echo x >"$assets/dir/checksums.txt"
 	expect error "a directory" "$script"
 	fresh "$with"
-	mv "$assets/a.deb" "$run/temp/"
+	mv "$assets/sentinel-watchdog_0.3.1_amd64.deb" "$run/temp/"
 	expect error "a missing file" "$script"
 	fresh "$with"
-	echo x >>"$assets/a.deb"
+	echo x >>"$assets/sentinel-watchdog_0.3.1_amd64.deb"
 	expect error "a changed file" "$script"
 	fresh "$with"
 	: >"$assets/checksums.txt"
@@ -122,6 +154,29 @@ for script in sign.sh publish.sh; do
 done
 fresh bundle
 expect error "the signature among the files to sign" sign.sh
+
+# The list itself: sign accepts only the tag's twelve files (d-codex A3,
+# d-agy A1), so a build that drops, adds or renames one is not signed.
+fresh ""
+unlisted sentinel-watchdog_0.3.1_arm64.deb
+expect error "a release file missing from the list" sign.sh
+fresh ""
+unlisted sentineld_0.3.1_linux_amd64.cdx.json
+expect error "an SBOM missing from the list" sign.sh
+fresh ""
+listed sentinel-watchdog_0.3.1_riscv64.deb
+expect error "one more file in the list" sign.sh
+fresh ""
+listed notes.txt
+expect error "a file of no release in the list" sign.sh
+fresh "" 9.9.9
+expect error "another version's files" sign.sh
+fresh "" 10.0.12
+expect ok "the files of a tag with several digits" sign.sh GITHUB_REF_NAME=v10.0.12
+for tag in v1.0.0-rc.1 v01.2.3 v1.2 1.2.3 main; do
+	fresh "" "${tag#v}"
+	expect error "the tag $tag" sign.sh GITHUB_REF_NAME="$tag"
+done
 fresh ""
 expect error "no signature" publish.sh
 fresh bundle
@@ -157,7 +212,8 @@ created() {
 fresh bundle
 expect ok "a v0 tag" draft.sh
 created "release create v0.3.1 --repo o/r --draft --verify-tag" --prerelease \
-	assets/a.deb assets/b.rpm assets/checksums.txt assets/checksums.txt.sigstore.json
+	assets/sentinel-watchdog_0.3.1_amd64.deb assets/sentinelctl_0.3.1_linux_arm64.cdx.json \
+	assets/checksums.txt assets/checksums.txt.sigstore.json
 fresh bundle
 expect ok "a v1 tag" draft.sh TAG=v1.0.0
 created "release create v1.0.0 --repo o/r --draft --verify-tag"
