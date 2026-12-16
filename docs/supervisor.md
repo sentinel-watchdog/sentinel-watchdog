@@ -14,7 +14,7 @@ back, and starts some of them again. It handles four kinds of entry:
 
 Operators can stop, start, restart, disable, enable or reset a service and
 read the recent logs of a service or job. Its decisions are D-080 to
-D-082, D-084, D-086 to D-090 and D-092 to D-100 in the
+D-082, D-084, D-086 to D-090, D-092 to D-100, D-105 and D-113 in the
 [decision log](decisions.md). Related: [configuration](configuration.md)
 (the central file and module directories), [notifications](notifications.md)
 (channels, payload, routing), [operations](operations.md) (running

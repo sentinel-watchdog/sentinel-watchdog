@@ -16,11 +16,10 @@ linters:
     - unconvert
     - usestdlibvars
   settings:
-    gosec:
-      excludes:
-        # Reading files whose paths come from the operator's configuration
-        # is the point of a config loader / state store.
-        - G304
+    nolintlint:
+      # A suppression names its linter and says why on the same line.
+      require-explanation: true
+      require-specific: true
     revive:
       rules:
         - name: exported

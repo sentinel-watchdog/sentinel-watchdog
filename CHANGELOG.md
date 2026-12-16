@@ -6,6 +6,15 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-16
+
+Preview: hardening and the security review before 1.0 (Phase 3e-1 to
+3e-6). Stricter configuration checks with line numbers, a check of the
+configuration before a package upgrade restarts sentineld, the
+compatibility promise for 1.x with its tests, and the fixes from an
+independent audit of the privileged code. This is the version that runs
+for 14 days on two hosts before v1.0.0 (Phase 3e-7).
+
 ### Added
 
 - Nightly fuzzing in CI (`fuzz.yml`), and a fuzz target for the central
@@ -34,6 +43,14 @@ uses [Semantic Versioning](https://semver.org/).
   `-json`, webhook payload, audit log, command line, exit codes, paths),
   what may change, and the deprecation policy; each guarantee is tested
   against frozen 1.0 samples (Phase 3e-5, D-108).
+- `task test-upgrade`: the upgrade from a published release, downloaded
+  and verified with cosign, to the snapshot packages, on a disposable
+  Debian or Rocky VM, with a process service, a job and audit records
+  from the old version (Phase 3e-6e, D-115).
+- The [threat
+  model](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/threat-model.md)
+  covers the release chain: tags, the release workflow, downloads, package
+  scripts, downgrades and dependencies (T-23 to T-28).
 
 ### Changed
 
@@ -76,14 +93,17 @@ uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- The manual page of `sentinelctl` says that `supervisor restart` also
+  restarts a systemd service and `supervisor reset` also renews the
+  budget of a systemd service with `recovery`.
 - The Rocky 10 VM of the matrix boots with `clearcpuid=user_shstk`, added
   by `task vm-up`: without it, it crashed every hour or two on an AMD host
   (B-091).
 - `task test-vm` and `task test-package` use the `HOST` and `SSH_CONFIG`
   given on the command line even when the shell already exports them;
   before, an exported `HOST` won over the command line and sent the root
-  tests to another machine. `tests/tasks/env_test.sh` checks the four
-  tasks that pass such variables.
+  tests to another machine. `tests/tasks/env_test.sh` checks the tasks
+  that pass such variables.
 - The release gate refuses a commit with any second tag, annotated or
   lightweight (D-103).
 - A test of the job clock that failed at random.
@@ -169,6 +189,13 @@ uses [Semantic Versioning](https://semver.org/).
   control member other than `control`, `md5sums`, `conffiles` and the four
   maintainer scripts; `task test-package-verify` tests it on small built
   packages, in CI.
+- gosec runs with every rule, file inclusion (G304) included, and every
+  remaining suppression names its rule and reason; golangci-lint refuses a
+  `//nolint` without a linter or a reason (Phase 3e-6e, D-115).
+- Signing and publishing a release each wait for the maintainer's
+  approval (the environment `release` has a required reviewer, which
+  administrators cannot bypass), so nothing is signed or published before
+  the maintainer approves the run (Phase 3e-6, D-115).
 
 ## [0.3.1] - 2026-11-24
 
@@ -805,7 +832,8 @@ Preview: the core (Phases 2a-2c) and the Supervisor's HTTP checks
   `*/2`) no longer takes part in the day-matching OR rule, as in Vixie
   cron and cronie.
 
-[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.1.0...v0.2.0

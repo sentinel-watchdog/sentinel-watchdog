@@ -21,7 +21,7 @@ func sysProcAttr(c *privilege.Cred) (*syscall.SysProcAttr, error) {
 		attr.Credential = &syscall.Credential{Uid: c.UID, Gid: c.GID, Groups: slices.Clone(c.Groups)}
 	case os.Geteuid() == 0:
 		// Same identity as sentineld, without its supplementary groups.
-		attr.Credential = &syscall.Credential{Uid: 0, Gid: uint32(os.Getegid())} //nolint:gosec // getegid is never negative
+		attr.Credential = &syscall.Credential{Uid: 0, Gid: uint32(os.Getegid())} //nolint:gosec // G115: getegid is never negative
 	}
 	return attr, nil
 }

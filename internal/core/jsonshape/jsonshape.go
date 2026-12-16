@@ -45,7 +45,7 @@ func Missing(old, cur []byte) ([]string, error) {
 
 // MissingFrom is Missing with old read from the file sample.
 func MissingFrom(sample string, cur []byte) ([]string, error) {
-	old, err := os.ReadFile(sample)
+	old, err := os.ReadFile(sample) //nolint:gosec // G304: only tests call it, with a fixture path they chose
 	if err != nil {
 		return nil, err
 	}
