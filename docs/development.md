@@ -26,7 +26,7 @@ turned into tests, AI agents, when a human must review) is in
 | [golangci-lint](https://golangci-lint.run) | v2.15.0, run by `task lint` and `task fmt` with `go run` (CI uses golangci-lint-action at the same version); an installed copy is only for editors | lint and import formatting |
 | Docker (local or remote engine) | any recent | `task test-linux`, `task dev-shell`, the dev container, `task test-package-scripts`, `task test-package-verify`, `task package-verify`, `task package-lint` |
 | [uv](https://docs.astral.sh/uv/) | any recent | `task lint-actions` (runs zizmor with `uvx`) |
-| [gh](https://cli.github.com) | any recent | `task labels`, pull requests |
+| [gh](https://cli.github.com) | any recent | `task labels`, `task test-upgrade` (downloads the release), pull requests |
 | [OpenTofu](https://opentofu.org) and [Incus](https://linuxcontainers.org/incus/) | OpenTofu 1.10 or later, Incus 6.0 or later, on a Linux amd64 host: this machine or one reached over ssh | `task vm-up`, `task vm-down` (the VM matrix); the provider `lxc/incus` is pinned in `tests/vm/.terraform.lock.hcl` |
 | `jq`, `file`, `shasum` | any recent | `task snapshot` (its `snapshot-verify` step) |
 | [ShellCheck](https://www.shellcheck.net) | v0.11.0, downloaded once by `task lint-shell` into `bin/tools` and checked against its SHA-256 (needs `curl`); an installed copy is not used, in the dev container either | `task lint-shell`, so `task check`; shfmt is pinned and run with `go run` |
@@ -52,6 +52,7 @@ turned into tests, AI agents, when a human must review) is in
 | `task test-package-verify` | The checks of `package-verify` that refuse extra package scripts, on small RPM and DEB packages built from the repository's scripts with one change each (`tests/packaging/verify_packages_test.sh`); same image |
 | `task package-lint` | lintian and rpmlint on the packages; errors fail. Overrides and filters, each with its reason, are in `packaging/debian/lintian-overrides` and `tests/packaging/rpmlint.toml`; the remaining warnings are listed below |
 | `task package-pair`, `SENTINEL_DISPOSABLE_HOST=1 task test-package HOST=… [SSH_CONFIG=…]` | The package lifecycle on a disposable VM (`tests/packaging/lifecycle.sh`): two versions from `package-pair` installed, upgraded running and stopped, removed and purged with the VM's package manager and init system. It deletes `/etc/sentinel` and `/var/lib/sentinel` on the VM and refuses a host that already has them. Never on a shared or production host |
+| `SENTINEL_DISPOSABLE_HOST=1 task test-upgrade HOST=… FROM=vX.Y.Z [SSH_CONFIG=…]` | The upgrade from a published release before tagging the next one (`tests/packaging/upgrade.sh`; deb with apt-get or rpm with dnf, and systemd): `FROM`'s package, refused if `FROM` is still a draft, downloaded with `gh` and checked with cosign (`COSIGN_VERSION`, as in [install.md](install.md#verify-a-release)), installed with a process service and a job and an audited restart, then upgraded to the package `task snapshot` builds from this tree. It checks that this tree's version runs, keeps the configuration and the services, still reads the old version's restart record and records a new restart after it. Same host rules as `test-package` |
 | `task cover` | Coverage report in `coverage.html` |
 | `task fuzz` | Every `Fuzz*` target for `FUZZTIME` each (default `10s`), all of them even when one fails; `fuzz.yml` runs it every night with `60s` |
 | `task fmt` | Format code (gofmt and goimports) |
@@ -63,6 +64,12 @@ turned into tests, AI agents, when a human must review) is in
 `task --list` shows the others: the steps of `task check` (`fmt-check`,
 `tidy-check`, `vet`, `lint`, `test`, `test-race`, `build`), `tidy`,
 `snapshot-verify` and `clean`.
+
+gosec runs on every file except tests, with all its rules (G304 too,
+since 3e-6). A finding that stays is suppressed on its own line with the
+rule and the reason, `//nolint:gosec // G115: geteuid is never negative`;
+nolintlint refuses a suppression that does not name its linter or give
+a reason (`.golangci.yml`).
 
 Warnings `task package-lint` leaves, by decision (2026-11-19, per
 architecture):
@@ -237,16 +244,21 @@ deleted, so a mistake costs a version number.
 
 1. Check that the tag-creation ruleset and the environment `release` are in
    place ([Repository settings](#repository-settings)).
-2. Merge the release PR (CHANGELOG with the day's date, PLAN), note the
+2. Before the release PR is merged, run `task test-upgrade` from the last
+   release on a Debian and a Rocky VM ([Tasks](#tasks)).
+3. Merge the release PR (CHANGELOG with the day's date, PLAN), note the
    commit it made on `main` and wait for `ci-ok` on that commit.
-3. Tag that commit, not whatever `main` is by then:
+4. Tag that commit, not whatever `main` is by then:
 
    ```sh
    git fetch origin && git tag --points-at <commit>   # must print nothing
    git tag -a vX.Y.Z -m vX.Y.Z <commit> && git push origin vX.Y.Z
    ```
 
-4. When every job has succeeded, check the whole draft, in an empty
+5. `sign` and then `publish draft` wait for the maintainer's approval
+   (environment `release`, "Review deployments" on the run). Approve only
+   the run of the tag you have just pushed, after `build` has succeeded.
+6. When every job has succeeded, check the whole draft, in an empty
    directory:
 
    ```sh
@@ -267,8 +279,8 @@ deleted, so a mistake costs a version number.
 
    A v0.x draft must be a pre-release. No line may start with `BAD`.
 
-5. Install one package from the draft on a disposable host.
-6. Edit the notes if needed and publish the draft.
+7. Install one package from the draft on a disposable host.
+8. Edit the notes if needed and publish the draft.
 
 If a job fails: `build` refuses a tag that is not vX.Y.Z, does not match
 the checkout, is not on `main` or shares its commit with another tag; fix
@@ -317,8 +329,11 @@ Configuration on GitHub (organisation `sentinel-watchdog`, verified
   whatever the checks in that file say. It is separate from `release-tags`
   so that the bypass does not cover moving or deleting a tag (D-103,
   verified 2026-11-24).
-- Environment `release` (D-103, verified 2026-11-24): deployments limited to
-  tags `v*`, no secrets, no reviewers (the draft is the manual gate).
+- Environment `release` (D-103, verified 2026-12-15): deployments limited to
+  tags `v*`, no secrets; required reviewer: the maintainer, who may approve
+  their own run, and administrators cannot bypass it (D-115). Without
+  it the token of `publish draft` could publish a release at once; with it,
+  nothing is signed or published before a person approves.
 - Security: private vulnerability reporting, Dependabot alerts and
   security updates, secret scanning with push protection; code scanning
   through `codeql.yml` (the "default setup" stays off).

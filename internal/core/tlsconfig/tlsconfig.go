@@ -79,7 +79,7 @@ func Client(c config.TLSConfig) (*tls.Config, error) {
 	cfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
 		ServerName:         c.ServerName,
-		InsecureSkipVerify: c.InsecureSkipVerify, //nolint:gosec // explicit opt-in; config validation warns
+		InsecureSkipVerify: c.InsecureSkipVerify, //nolint:gosec // G402: explicit opt-in; config validation warns
 	}
 	if c.CAFile != "" {
 		pool, err := LoadCA(c.CAFile)

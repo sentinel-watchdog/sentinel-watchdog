@@ -46,6 +46,9 @@ vars:
   # Release snapshot tools (D-079): run with `go run`, so CI only pins task.
   GORELEASER_VERSION: v2.18.3
   CYCLONEDX_GOMOD_VERSION: v1.12.0
+  # test-upgrade verifies a published release with the cosign that signs
+  # releases: keep it equal to COSIGN_VERSION in .github/workflows/release.yml.
+  COSIGN_VERSION: v3.1.4
   # Images for test-linux (glibc and musl).
   GO_IMAGE_GLIBC: golang:1.27
   GO_IMAGE_MUSL: golang:1.27-alpine
@@ -451,6 +454,70 @@ tasks:
         rsh -- "$HOST" "cat > $remote/next.$ext" < "$next"
         rsh -- "$HOST" "cat > $remote/lifecycle.sh" < tests/packaging/lifecycle.sh
         rsh -- "$HOST" sudo SENTINEL_DISPOSABLE_HOST=1 sh "$remote/lifecycle.sh" "$remote/base.$ext" "$remote/next.$ext"
+
+  test-upgrade:
+    desc: Run tests/packaging/upgrade.sh on a disposable VM over SSH, HOST=<ssh host> FROM=<release tag> [SSH_CONFIG=<file>]; the package of FROM is downloaded with gh and verified with cosign as docs/install.md says, the new one is built by task snapshot first. deb with apt-get or rpm with dnf, and systemd. It installs packages and changes /etc/sentinel there, so it needs SENTINEL_DISPOSABLE_HOST=1 in your environment
+    requires:
+      vars: [HOST, FROM]
+    cmds:
+      - |
+        set -eu
+        # As in test-package: an exported HOST must not win over the command line.
+        HOST={{.HOST | default "" | shellQuote}}
+        SSH_CONFIG={{.SSH_CONFIG | default "" | shellQuote}}
+        FROM={{.FROM | default "" | shellQuote}}
+        repo={{trimPrefix "github.com/" .MODULE | shellQuote}}
+        [ "${SENTINEL_DISPOSABLE_HOST:-}" = 1 ] || { echo "test-upgrade: changes Sentinel's files on HOST; set SENTINEL_DISPOSABLE_HOST=1 to say it is a disposable VM" >&2; exit 2; }
+        case "$HOST" in ''|-*|*[!A-Za-z0-9._@-]*) echo "test-upgrade: HOST must be an ssh host name" >&2; exit 2;; esac
+        # case first: grep -x would accept one good line among several.
+        case "$FROM" in ''|*[!v0-9.]*) echo "test-upgrade: FROM must be a release tag vX.Y.Z" >&2; exit 2;; esac
+        echo "$FROM" | grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' || { echo "test-upgrade: FROM must be a release tag vX.Y.Z" >&2; exit 2; }
+        if [ -n "${SSH_CONFIG:-}" ]; then
+          case "$SSH_CONFIG" in *[!A-Za-z0-9._/-]*) echo "test-upgrade: SSH_CONFIG must be a plain path" >&2; exit 2;; esac
+        fi
+        export HOST SSH_CONFIG
+        rsh() { ssh "$@"; }
+        [ -z "${SSH_CONFIG:-}" ] || rsh() { ssh -F "$SSH_CONFIG" "$@"; }
+        arch=$(rsh -- "$HOST" uname -m)
+        case "$arch" in x86_64|aarch64) ;; *) echo "test-upgrade: unsupported architecture $arch" >&2; exit 2;; esac
+        if rsh -- "$HOST" command -v apt-get >/dev/null 2>&1; then
+          case $arch in x86_64) glob="*_amd64.deb" ;; aarch64) glob="*_arm64.deb" ;; esac
+        elif rsh -- "$HOST" command -v dnf >/dev/null 2>&1; then glob="*.${arch}.rpm"
+        else echo "test-upgrade: HOST has neither apt-get nor dnf" >&2; exit 2
+        fi
+        one() { set -- $1; [ $# -eq 1 ] && [ -f "$1" ] || { echo "test-upgrade: want one $*" >&2; exit 1; }; echo "$1"; }
+        # A published release only: a draft's files may never be released.
+        [ "$(gh release view "$FROM" --repo "$repo" --json isDraft --jq .isDraft)" = false ] || { echo "test-upgrade: $FROM is not a published release" >&2; exit 2; }
+        # The new package is this tree's, built now: a package left in dist/
+        # by another checkout would be tested in its place.
+        task snapshot >/dev/null
+        new=$(one "dist/$glob")
+        dl=$(mktemp -d)
+        trap 'rm -rf "$dl"' EXIT
+        gh release download "$FROM" --repo "$repo" --dir "$dl" \
+          --pattern checksums.txt --pattern checksums.txt.sigstore.json --pattern "$glob"
+        old=$(one "$dl/$glob")
+        # docs/install.md: the signature of the list first, then the file's
+        # line in it; the identity is exact (this workflow, this tag).
+        go run github.com/sigstore/cosign/v3/cmd/cosign@{{.COSIGN_VERSION}} verify-blob \
+          --bundle "$dl/checksums.txt.sigstore.json" \
+          --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$FROM" \
+          --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+          "$dl/checksums.txt"
+        name=$(basename "$old")
+        awk -v f="$name" '$2 == f' "$dl/checksums.txt" >"$dl/$name.sha256"
+        [ "$(wc -l <"$dl/$name.sha256")" -eq 1 ] || { echo "test-upgrade: $name is not listed once in checksums.txt" >&2; exit 1; }
+        if command -v sha256sum >/dev/null 2>&1; then (cd "$dl" && sha256sum -c "$name.sha256")
+        else (cd "$dl" && shasum -a 256 -c "$name.sha256")
+        fi
+        ext=${glob##*.}
+        remote=$(rsh -- "$HOST" mktemp -d /tmp/sentinel-upgrade.XXXXXX)
+        trap 'rm -rf "$dl"; rsh -- "$HOST" sudo rm -rf "$remote"' EXIT
+        # Uploaded through ssh: snapshot file names carry "~", which scp handles badly.
+        rsh -- "$HOST" "cat > $remote/old.$ext" < "$old"
+        rsh -- "$HOST" "cat > $remote/new.$ext" < "$new"
+        rsh -- "$HOST" "cat > $remote/upgrade.sh" < tests/packaging/upgrade.sh
+        rsh -- "$HOST" sudo SENTINEL_DISPOSABLE_HOST=1 sh "$remote/upgrade.sh" "$remote/old.$ext" "$remote/new.$ext" {{.VERSION | shellQuote}}
 
   reproduce:
     desc: Build the snapshot twice from clean copies of the working tree (different paths, time zones and times) and compare every artifact byte for byte (D-079, D-102)

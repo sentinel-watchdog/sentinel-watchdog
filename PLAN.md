@@ -144,7 +144,7 @@ sub-phase that is not `done`.
 | 3b | Supervisor: executor, processes, recovery | `done` | v0.2.0 (preview) |
 | 3c | Supervisor: systemd services, cron jobs, logs | `done` | v0.3.0 (preview) |
 | 3d | Packaging and release pipeline | `done` | v0.3.1 (preview): DEB/RPM/APK/tarball, signed checksums |
-| 3e | Hardening and stabilisation | `todo` | v1.0.0 |
+| 3e | Hardening and stabilisation | `in progress` | v0.4.0 (preview), then v1.0.0 |
 | 4a | Firewall: providers, nftables observe/plan/dry-run | `todo` | v1.1.0 (experimental) |
 | 4b | Firewall: enforcement, confirm, rollback | `todo` | v1.2.0 (experimental) |
 | 4c | Firewall: blocklists, CrowdSec remediation | `todo` | v1.3.0 (firewall stable) |
@@ -236,7 +236,7 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   example profile `linux-server`, links (B-050, B-051, B-055)
 - [x] 3e-5 compatibility guarantees for 1.x: configuration `version: 1`,
   socket API v1, event payload, audit format, CLI; deprecation policy
-- [ ] 3e-6 gosec and threat model review, audit of privileged code,
+- [x] 3e-6 gosec and threat model review, audit of privileged code,
   documentation pass, v0.4.0 (preview); five PRs after the audit (D-109):
   - [x] 3e-6a socket and audit: reading the audit cannot delay an
     outcome, outcomes waited for at shutdown (B-063)
@@ -251,8 +251,9 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
     masked (D-113)
   - [x] 3e-6d packages and release: only the tag's twelve files signed,
     no package script or trigger beyond those of D-102 (D-114)
-  - [ ] 3e-6e gosec, threat model, docs pass, CHANGELOG, VM upgrade
-    rehearsal; then the tag v0.4.0
+  - [x] 3e-6e gosec with every rule, threat model for the release chain,
+    docs pass, CHANGELOG 0.4.0, upgrade rehearsal from v0.3.1 on Debian
+    and Rocky VMs (`task test-upgrade`, D-115); then the tag v0.4.0
 - [ ] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that
   sentineld waits for at shutdown (B-095, its own plan); the low audit
   findings B-096, B-097, B-098, B-100, B-101 in one PR

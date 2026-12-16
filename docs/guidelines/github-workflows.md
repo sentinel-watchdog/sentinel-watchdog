@@ -20,10 +20,12 @@ Applies to changes in `.github/`. The workflows themselves are listed in
   `ACTIONLINT_VERSION` and `ZIZMOR_VERSION` are in the `env:` of
   `ci.yml` and in `Taskfile.yml`, and golangci-lint is also pinned in
   `.devcontainer/Dockerfile`. Task is pinned as `TASK_VERSION` in
-  `ci.yml`, `release.yml` and the Dockerfile. cosign is pinned only in
+  `ci.yml`, `release.yml` and the Dockerfile. cosign is pinned in
   `release.yml`, as `COSIGN_VERSION` and `COSIGN_SHA256`: take the hash of
   `cosign-linux-amd64` from the release's `cosign_checksums.txt` and change
-  both together (Dependabot does not see them). The release tools (`GORELEASER_VERSION`,
+  both together (Dependabot does not see them), and `COSIGN_VERSION` in
+  `Taskfile.yml` with them (`task test-upgrade`; `task test-release`
+  checks the two versions are equal). The release tools (`GORELEASER_VERSION`,
   `CYCLONEDX_GOMOD_VERSION`), shfmt (`SHFMT_VERSION`) and ShellCheck (`SHELLCHECK_VERSION` and its
   SHA-256 per platform, changed together) are pinned only
   in `Taskfile.yml`, because CI runs them through Task (`task snapshot`,

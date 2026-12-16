@@ -585,7 +585,7 @@ func (m *Module) resolveProcess(proc *Process) string {
 		if lookup.User == nil || lookup.Group == nil {
 			lookup = privilege.System
 		}
-		cred, err := lookup.Resolve(proc.User, proc.Group, uint32(os.Geteuid())) //nolint:gosec // geteuid is never negative
+		cred, err := lookup.Resolve(proc.User, proc.Group, uint32(os.Geteuid())) //nolint:gosec // G115: geteuid is never negative
 		if err != nil {
 			return "user and group cannot be resolved: " + err.Error() // privilege errors name no value
 		}

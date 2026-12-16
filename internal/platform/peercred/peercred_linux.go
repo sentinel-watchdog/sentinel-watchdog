@@ -56,7 +56,7 @@ func peerGroups(fd int) ([]uint32, error) {
 	for range 2 {
 		buf := make([]uint32, capacity)
 		size := capacity * 4
-		err := getsockopt(fd, soPeerGroups, unsafe.Pointer(&buf[0]), &size) //nolint:gosec // buf outlives the call; size bounds the kernel's write
+		err := getsockopt(fd, soPeerGroups, unsafe.Pointer(&buf[0]), &size) //nolint:gosec // G103: buf outlives the call; size bounds the kernel's write
 		switch {
 		case err == nil:
 			if size%4 != 0 || size/4 > capacity {
@@ -78,7 +78,7 @@ func peerGroups(fd int) ([]uint32, error) {
 // array-valued option. size is in bytes, in and out.
 func getsockopt(fd, opt int, val unsafe.Pointer, size *uint32) error {
 	_, _, errno := syscall.Syscall6(syscall.SYS_GETSOCKOPT, uintptr(fd), uintptr(syscall.SOL_SOCKET),
-		uintptr(opt), uintptr(val), uintptr(unsafe.Pointer(size)), 0) //nolint:gosec // getsockopt(2) takes pointers to the caller's buffers
+		uintptr(opt), uintptr(val), uintptr(unsafe.Pointer(size)), 0) //nolint:gosec // G103: getsockopt(2) takes pointers to the caller's buffers
 	if errno != 0 {
 		return errno
 	}

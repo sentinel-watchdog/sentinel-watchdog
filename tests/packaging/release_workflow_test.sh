@@ -228,5 +228,16 @@ expect error "the release exists" draft.sh RELEASES=v0.3.1
 fresh bundle
 expect error "the releases cannot be listed" draft.sh API_FAIL=1
 
+# test-upgrade verifies releases with the cosign that signs them (D-115).
+pin() { sed -n "s/^ *COSIGN_VERSION: *\([^ #]*\).*/\1/p" "$1"; }
+want=$(pin "$workflow")
+got=$(pin "$(dirname "$workflow")/../../Taskfile.yml")
+if [ -n "$want" ] && [ "$got" = "$want" ]; then
+	echo "ok   COSIGN_VERSION is the same in Taskfile.yml and release.yml ($want)"
+else
+	echo "FAIL COSIGN_VERSION: Taskfile.yml '$got', release.yml '$want'" >&2
+	failures=$((failures + 1))
+fi
+
 [ "$failures" -eq 0 ] && echo "release_workflow_test: ok"
 [ "$failures" -eq 0 ]

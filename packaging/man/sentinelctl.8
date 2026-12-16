@@ -1,7 +1,7 @@
 .\" Manual page of sentinelctl, written by hand (D8, B-051); a Go test
 .\" (cmd/sentinelctl/man_test.go) fails when a command, a flag or an exit
 .\" code of its usage has no entry.
-.TH SENTINELCTL 8 2026-12-02 "Sentinel Watchdog" "System Administration"
+.TH SENTINELCTL 8 2026-12-16 "Sentinel Watchdog" "System Administration"
 .SH NAME
 sentinelctl \- control the Sentinel Watchdog agent
 .SH SYNOPSIS
@@ -65,8 +65,8 @@ Details of one or every supervised service.
 .B supervisor stop
 .TQ
 .BI "supervisor restart" " name"
-Start, stop (held until the next start) or restart a process service
-(tier operate).
+Start or stop a process service (stop is held until the next start);
+restart a process service or a systemd service (tier operate).
 .TP
 .B supervisor enable
 .TQ
@@ -74,7 +74,8 @@ Start, stop (held until the next start) or restart a process service
 Put a service back in supervision, or take it out (tier operate).
 .TP
 .BI "supervisor reset" " name"
-Renew the recovery budget of a process service (tier operate).
+Renew the recovery budget of a process service or of a systemd service
+with recovery (tier operate).
 .TP
 .BI "supervisor logs" " name"
 Recent output of a service or job (tier operate).

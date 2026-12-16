@@ -62,26 +62,40 @@ ssh_first() {
 	fi
 }
 
-for t in test-vm test-package; do
+# FROM is required by test-upgrade only; the other tasks ignore it.
+for t in test-vm test-package test-upgrade; do
 	ssh_first "$t uses the host and ssh_config given" \
 		"env HOST=right SSH_CONFIG=/right|-F|/right|--|right|uname|" \
-		HOST=other SSH_CONFIG=/other task --silent "$t" HOST=right SSH_CONFIG=/right
+		HOST=other SSH_CONFIG=/other task --silent "$t" HOST=right SSH_CONFIG=/right FROM=v0.0.1
 	ssh_first "$t without SSH_CONFIG passes no -F" \
 		"env HOST=right SSH_CONFIG=|--|right|uname|" \
-		task --silent "$t" HOST=right
+		task --silent "$t" HOST=right FROM=v0.0.1
 	ssh_first "$t with an empty SSH_CONFIG given passes no -F" \
 		"env HOST=right SSH_CONFIG=|--|right|uname|" \
-		SSH_CONFIG=/other task --silent "$t" HOST=right SSH_CONFIG=
+		SSH_CONFIG=/other task --silent "$t" HOST=right SSH_CONFIG= FROM=v0.0.1
 	ssh_first "$t refuses an empty HOST before ssh" "" \
-		HOST=other task --silent "$t" HOST=
+		HOST=other task --silent "$t" HOST= FROM=v0.0.1
 	ssh_first "$t refuses an SSH_CONFIG with a space before ssh" "" \
-		task --silent "$t" HOST=right "SSH_CONFIG=/a b"
+		task --silent "$t" HOST=right "SSH_CONFIG=/a b" FROM=v0.0.1
 	ssh_first "$t refuses a HOST with shell syntax before ssh" "" \
-		task --silent "$t" "HOST=right;touch $tmp/ran"
+		task --silent "$t" "HOST=right;touch $tmp/ran" FROM=v0.0.1
 	if [ -e "$tmp/ran" ]; then
 		fail "$t: a shell parsed HOST"
 		rm -f "$tmp/ran"
 	fi
 done
+
+ssh_first "test-upgrade refuses a FROM that is not a release tag before ssh" "" \
+	task --silent test-upgrade HOST=right "FROM=v1;touch $tmp/ran"
+if [ -e "$tmp/ran" ]; then
+	fail "test-upgrade: a shell parsed FROM"
+	rm -f "$tmp/ran"
+fi
+ssh_first "test-upgrade refuses a FROM of several lines before ssh" "" \
+	task --silent test-upgrade HOST=right "FROM=v0.0.1
+v0.0.2"
+# The last assignment wins in env: the variable is empty for this run.
+ssh_first "test-upgrade refuses without SENTINEL_DISPOSABLE_HOST before ssh" "" \
+	SENTINEL_DISPOSABLE_HOST= task --silent test-upgrade HOST=right FROM=v0.0.1
 
 [ "$failures" -eq 0 ] || exit 1

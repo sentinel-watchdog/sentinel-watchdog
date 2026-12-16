@@ -1,8 +1,8 @@
 # Security
 
 What protects a host running Sentinel Watchdog today (the core and the
-supervisor, at the end of Phase 3c), what is not in place yet, and where
-each guarantee is specified. The design-level analysis is the
+supervisor, at the security review of Phase 3e-6), what is not in place
+yet, and where each guarantee is specified. The design-level analysis is the
 [threat model](threat-model.md). To report a vulnerability, see
 [SECURITY.md](../SECURITY.md), never a public issue.
 
@@ -135,11 +135,12 @@ the `operate` tier and is audited (D-099).
 |---|---|
 | Runtime dependencies | two (`go.yaml.in/yaml/v3`; `github.com/godbus/dbus/v5`, confined to the systemd adapter by the architecture test, D-094); a new module needs a decision entry and approval |
 | CI | GitHub Actions pinned by commit SHA, least-privilege tokens, workflow lint (actionlint, zizmor) |
-| Scanning | govulncheck in CI, CodeQL, OpenSSF Scorecard, Dependabot for Go modules and actions |
-| Builds | static, `-trimpath`, reproducible from the commit (same commit, same bytes) |
+| Scanning | gosec with every rule (each suppression names its rule and reason), govulncheck in CI, CodeQL, OpenSSF Scorecard, Dependabot for Go modules and actions; every fuzz target runs every night (D-104) |
+| Review | an independent audit of the privileged code before v0.4.0; its high and medium findings fixed, the low ones in the backlog (D-109) |
+| Builds | static, `-trimpath`, reproducible from the commit (same commit, same bytes), checked in CI by building twice (D-104) |
 | Snapshot artifacts | every CI run: tarballs, DEB, RPM and APK packages, SHA-256 checksums, CycloneDX SBOM per binary (D-079, D-102); packages checked for contents, modes and scripts, with no other script or trigger (`task package-verify`) |
 | Signatures, provenance | release workflow (D-103): `checksums.txt` signed keyless with cosign, build provenance for it and every file it lists, in jobs that run no repository code; `checksums.txt` is signed only when it lists exactly the twelve files the tag must have (D-114); the signature vouches for the workflow and tag, not against a compromised build tool (D-103); packages carry no signature of their own and are verified through the checksums (D-102, [install](install.md#verify-a-release)) |
-| Published releases | from v0.3.1 (Phase 3d), each checked by the maintainer as a draft first; the tags before it have no files |
+| Published releases | from v0.3.1 (Phase 3d); `v*` tags created only by repository admins and never moved; signing and publishing each wait for the maintainer's approval, and the workflow creates a draft that the maintainer checks before publishing it (an approved job that is compromised could publish at once, T-24); the upgrade from the previous release is rehearsed on Debian and Rocky VMs before each tag (`task test-upgrade`); the tags before v0.3.1 have no files (T-23 to T-26) |
 
 A snapshot checksum shows that a file is the one CI produced, not who
 produced it: use a signed release; otherwise build from source or take the
