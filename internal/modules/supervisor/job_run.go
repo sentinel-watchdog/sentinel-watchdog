@@ -58,8 +58,7 @@ func (in *instance) launchRun(ctx context.Context, j *job, a *runAdmission) {
 	redact := withEnvMasked(in.redactor(), def.Program.Env) // for this launch, whatever a reload does meanwhile (re-review of 3e-6c R1)
 	spec, sinks, code := in.prepareProgram(def.Program, redact, "job", def.Name, id)
 	if code != "" {
-		in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": string(code)})
-		in.endUnlaunched(def, id, slot, failureLaunch)
+		in.launchFailed(ctx, a, code)
 		return
 	}
 	// The last look: a disable or a reload may have come while the state was
@@ -82,8 +81,7 @@ func (in *instance) launchRun(ctx context.Context, j *job, a *runAdmission) {
 			return
 		}
 		in.log.Error("supervisor could not start the job", "job", def.Name, "error", redact.mask(err.Error()))
-		in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": string(launchFailure(err))})
-		in.endUnlaunched(def, id, slot, failureLaunch)
+		in.launchFailed(ctx, a, launchFailure(err))
 		return
 	}
 	timer := in.rt.Clock.NewTimer(def.Timeout)
@@ -232,6 +230,12 @@ func (in *instance) endCanceled(ctx context.Context, a *runAdmission) {
 	}
 	in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": failureCanceled})
 	in.endUnlaunched(a.def, a.id, a.slot, failureCanceled)
+}
+
+// launchFailed ends the reserved run of a, which could not start for code.
+func (in *instance) launchFailed(ctx context.Context, a *runAdmission, code Failure) {
+	in.runOutcome(ctx, a, audit.ResultFailed, map[string]string{"failure": string(code)})
+	in.endUnlaunched(a.def, a.id, a.slot, failureLaunch)
 }
 
 // endUnlaunched ends the reserved run id that never ran: its record goes,

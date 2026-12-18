@@ -336,7 +336,11 @@ discovery first (D-067).
   a changed `${VARIABLE}` value does. A change of `daemon.timezone`
   restarts every module. A module whose old instance did not stop (its
   `Stop` failed or did not return in time) is never started beside it, by
-  this reload or a later one: restart sentineld.
+  this reload or a later one, and every reload reports it as failed until
+  you restart sentineld.
+- **What is down is tried again.** An enabled module that is not running,
+  because its start failed or an earlier reload had no time left for it, is
+  started by the next reload, even with unchanged files (D-116).
 - **In place where a module can.** The supervisor takes a changed
   configuration in place (`reconfigured`): only the services whose
   definition changed are stopped and started again

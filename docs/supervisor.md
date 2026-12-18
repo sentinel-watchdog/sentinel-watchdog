@@ -692,8 +692,12 @@ end still holds the name.
   `stop_signal` and `stop_timeout`, waits for their ends and launches. The
   intent (`replaces`: up to 15 run ids; `replaces_count`) and the
   reservation come first: if the audit log or the state file refuses
-  them, nothing is stopped. Two runs never overlap: if a process does not
-  end or its group is not confirmed gone after `stop_timeout` and the
+  them, nothing is stopped. If the program or the output file of the new
+  run cannot be used, nothing is stopped either: the new run gets
+  `job_failed` with `launch_failed` and the old one goes on (D-116). Both
+  are checked again once the old run has ended, so a change during the
+  stop can still prevent the launch. Two runs never overlap: if a process
+  does not end or its group is not confirmed gone after `stop_timeout` and the
   cleanup, nothing is launched and the slot is skipped (audit
   `replace_stop_failed`). A run whose record has no process here (left by
   a crash, or not cleaned up) is never signalled: the slot is skipped. A

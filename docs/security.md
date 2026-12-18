@@ -136,7 +136,7 @@ the `operate` tier and is audited (D-099).
 | Runtime dependencies | two (`go.yaml.in/yaml/v3`; `github.com/godbus/dbus/v5`, confined to the systemd adapter by the architecture test, D-094); a new module needs a decision entry and approval |
 | CI | GitHub Actions pinned by commit SHA, least-privilege tokens, workflow lint (actionlint, zizmor) |
 | Scanning | gosec with every rule (each suppression names its rule and reason), govulncheck in CI, CodeQL, OpenSSF Scorecard, Dependabot for Go modules and actions; every fuzz target runs every night (D-104) |
-| Review | an independent audit of the privileged code before v0.4.0; its high and medium findings fixed, the low ones in the backlog (D-109) |
+| Review | an independent audit of the privileged code before v0.4.0; its high and medium findings fixed, the low ones fixed before 1.0 or kept in the backlog (D-109, D-116) |
 | Builds | static, `-trimpath`, reproducible from the commit (same commit, same bytes), checked in CI by building twice (D-104) |
 | Snapshot artifacts | every CI run: tarballs, DEB, RPM and APK packages, SHA-256 checksums, CycloneDX SBOM per binary (D-079, D-102); packages checked for contents, modes and scripts, with no other script or trigger (`task package-verify`) |
 | Signatures, provenance | release workflow (D-103): `checksums.txt` signed keyless with cosign, build provenance for it and every file it lists, in jobs that run no repository code; `checksums.txt` is signed only when it lists exactly the twelve files the tag must have (D-114); the signature vouches for the workflow and tag, not against a compromised build tool (D-103); packages carry no signature of their own and are verified through the checksums (D-102, [install](install.md#verify-a-release)) |

@@ -228,7 +228,8 @@ func (in *instance) releaseClaim(a *runAdmission) {
 }
 
 // admit launches the run of a: the intent in the audit log, then the
-// reservation saved with the slot consumed, then the eligibility checked
+// reservation saved with the slot consumed, then, for a replace, a look at
+// the program and its output (preflight), then the eligibility checked
 // again, then the launch (Q18, review C6, R4). It returns false when the
 // audit log, the state file or the record cap refused it: nothing was
 // consumed, and the caller retries.
@@ -245,9 +246,17 @@ func (in *instance) admit(ctx context.Context, j *job, a *runAdmission) bool {
 	if !in.reserveRun(ctx, j, a) {
 		return false
 	}
+	var unusable Failure
+	if a.action == slotReplace {
+		unusable = in.preflight(a)
+	}
 	if why := in.recheck(ctx, j, a); why != "" {
 		in.dropReservation(ctx, a, why)
 		return why != failureCanceled // under run_once the slot is back: no busy loop while the cancellation lasts
+	}
+	if unusable != "" {
+		in.launchFailed(ctx, a, unusable)
+		return true
 	}
 	if a.action == slotReplace {
 		if why := in.replaceRuns(ctx, j, a); why != "" {
@@ -257,6 +266,19 @@ func (in *instance) admit(ctx context.Context, j *job, a *runAdmission) bool {
 	}
 	in.launchRun(ctx, j, a)
 	return true
+}
+
+// preflight says why the run of a could not start now, "" when it could:
+// nothing is stopped for a run whose program is gone or whose output
+// cannot be opened (audit 3e-6 c1-codex R6). launchRun prepares the
+// program again, since the stop may take minutes and the trust checks
+// belong next to the launch. The output file may be created here for a run
+// that is then dropped.
+func (in *instance) preflight(a *runAdmission) Failure {
+	redact := withEnvMasked(in.redactor(), a.def.Program.Env)
+	_, sinks, code := in.prepareProgram(a.def.Program, redact, "job", a.def.Name, a.id)
+	closeAll(sinks)
+	return code
 }
 
 // replacesDetail names in an intent the runs a replace is about to stop,

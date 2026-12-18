@@ -6,6 +6,31 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+The 14 days on two hosts before v1.0.0 (Phase 3e-7) run on v0.5.0, the
+candidate for 1.0, and not on v0.4.0 (D-116).
+
+### Changed
+
+- A reload that changes nothing now reports a module that may still run
+  because it did not stop: it answers `partial` and names the module;
+  before, it answered ok (D-116).
+
+### Fixed
+
+- A reload that changes nothing starts an enabled module that is down,
+  because its start failed or the reload's time was over; it answered ok
+  and left the module down (B-097).
+- Under `concurrency_policy: replace` the program and the output file of
+  the new run are checked before the active run is stopped; it was stopped
+  also when no new one could start (B-096).
+- A process that ends by itself while sentineld stops is recorded once; its
+  output could be closed twice and its result overwritten (B-098).
+- A process whose group cannot be recorded at launch is killed also when it
+  left its group; the launch could wait for it forever, and the kill could
+  come after its number was free for another group (B-100).
+- `service_recovery_exhausted` is published also when an operator's restart
+  of a systemd service is refused just as the last attempt is used (B-101).
+
 ## [0.4.0] - 2026-12-16
 
 Preview: hardening and the security review before 1.0 (Phase 3e-1 to

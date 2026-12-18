@@ -364,8 +364,10 @@ func TestCompatCoreEventAttributes(t *testing.T) {
 	if _, apiErr := h.reload(t); apiErr == nil {
 		t.Fatal("invalid configuration applied")
 	}
+	// Failed: the partial one, the two after it (alpha is still stuck,
+	// D-116) and the rejected one.
 	await(t, "the reload events", func() bool {
-		return len(h.delivered(model.EventConfigReloaded)) > 0 && len(h.delivered(model.EventConfigReloadFailed)) == 2
+		return len(h.delivered(model.EventConfigReloaded)) > 0 && len(h.delivered(model.EventConfigReloadFailed)) == 4
 	})
 	variants["config_reloaded"] = h.delivered(model.EventConfigReloaded)[0]
 	for _, e := range h.delivered(model.EventConfigReloadFailed) {

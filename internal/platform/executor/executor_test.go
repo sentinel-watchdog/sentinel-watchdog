@@ -91,6 +91,17 @@ func runHelper(mode string) {
 		}
 		fmt.Println("ready")
 		waitForever()
+	case mode == "leave-group":
+		// Moves to the group of the process that started it, then waits, not
+		// for ever: a test that fails has no safe way to end it.
+		pgid, err := syscall.Getpgid(os.Getppid())
+		if err == nil {
+			err = syscall.Setpgid(0, pgid)
+		}
+		if err != nil {
+			os.Exit(91)
+		}
+		time.Sleep(time.Minute)
 	case mode == "stubborn-leaf":
 		signal.Ignore(syscall.SIGTERM)
 		fmt.Printf("leaf=%d\n", os.Getpid())
@@ -527,4 +538,65 @@ func TestStopDoesNotSignalAfterReap(t *testing.T) {
 	}
 	close(copied)
 	<-p.Done()
+}
+
+// Audit 3e-6 c2-agy A2 (B-100): a process whose group cannot be recorded
+// is killed and Start fails, also when it has left its group, where the
+// group's signal does not reach it. The first row is the control: it held
+// before the fix too.
+func TestStartKillsAProcessWhoseGroupIsNotRecorded(t *testing.T) {
+	tests := []struct {
+		mode   string
+		leaves bool
+	}{{"sleep", false}, {"leave-group", true}}
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			e := newExecutor(t)
+			errCapture := errors.New("no record")
+			captured := make(chan int, 1) // the pid, once the process is where the row wants it
+			capture := func(pid int) (Group, error) {
+				if tt.leaves {
+					awaitLeftGroup(t, pid)
+				}
+				captured <- pid
+				return Group{}, errCapture
+			}
+			started := make(chan error, 1)
+			go func() {
+				_, err := e.start(context.Background(), helper(t, tt.mode, nil), capture)
+				started <- err
+			}()
+			select {
+			case err := <-started:
+				if !errors.Is(err, errCapture) {
+					t.Fatalf("Start = %v, want the capture's error", err)
+				}
+				if pid := <-captured; alive(pid) {
+					t.Errorf("process %d is still alive", pid)
+				}
+			case <-time.After(15 * time.Second): // a safety net, as in waitDone
+				t.Fatal("Start waits for a process nobody killed")
+			}
+		})
+	}
+}
+
+// awaitLeftGroup waits until the live process pid is in another group than
+// its own; the timeout is a safety net.
+func awaitLeftGroup(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		pgid, err := syscall.Getpgid(pid)
+		if err != nil || !alive(pid) {
+			t.Errorf("process %d ended before it left its group (%v)", pid, err)
+			return
+		}
+		if pgid != pid {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Errorf("process %d did not leave its group", pid)
+			return
+		}
+	}
 }

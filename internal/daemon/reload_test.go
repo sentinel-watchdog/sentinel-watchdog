@@ -194,6 +194,13 @@ func (h *reloadHarness) reload(t *testing.T) (api.ReloadResult, *api.Error) {
 	return h.d.Reload(context.Background(), audit.Actor{Kind: audit.ActorSignal})
 }
 
+// setTweak applies tweak to the instances built from now on.
+func (h *reloadHarness) setTweak(tweak func(*testModule)) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.tweak = tweak
+}
+
 func (h *reloadHarness) count(name string) int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -593,6 +600,98 @@ func TestReloadRemembersAFailedStop(t *testing.T) {
 	}
 	if slices.Contains(h.rec.list()[2:], "start alpha") {
 		t.Errorf("a second alpha started: %v", h.rec.list())
+	}
+}
+
+// starts counts the calls of Start on name's instances.
+func (h *reloadHarness) starts(name string) int {
+	n := 0
+	for _, call := range h.rec.list() {
+		if call == "start "+name {
+			n++
+		}
+	}
+	return n
+}
+
+// Audit 3e-6 c2-codex R3 (B-097): an enabled module that is down is tried
+// again by a reload that changes nothing: the operator fixed the cause
+// outside the configuration.
+func TestReloadRetriesAModuleThatIsDown(t *testing.T) {
+	t.Run("failed start", func(t *testing.T) {
+		h := newReloadHarness(t, "", baseModules, map[string]string{"alpha/10.yaml": alphaV1})
+		h.setTweak(func(m *testModule) {
+			if m.name == "alpha" {
+				m.startErr = errors.New("port in use")
+			}
+		})
+		h.write(t, map[string]string{"alpha/10.yaml": alphaV2})
+		if res, apiErr := h.reload(t); apiErr != nil || !slices.Equal(res.Failed, []string{"alpha"}) {
+			t.Fatalf("first reload: %+v %v", res, apiErr)
+		}
+		h.setTweak(nil)
+		before, beta := h.starts("alpha"), h.starts("beta")
+		res, apiErr := h.reload(t)
+		if apiErr != nil || len(res.Failed) != 0 || !slices.Equal(res.Restarted, []string{"alpha"}) {
+			t.Errorf("second reload: %+v %v", res, apiErr)
+		}
+		if n := h.starts("alpha") - before; n != 1 || h.starts("beta") != beta {
+			t.Errorf("%d starts of alpha, %d of beta, want 1 and 0", n, h.starts("beta")-beta)
+		}
+		if st := h.d.Snapshot().Modules["alpha"]; st != ModuleRunning {
+			t.Errorf("alpha is %s", st)
+		}
+	})
+	t.Run("skipped start", func(t *testing.T) {
+		h := newReloadHarness(t, "", baseModules, map[string]string{"alpha/10.yaml": alphaV1, "beta/10.yaml": alphaV1})
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		h.setTweak(func(m *testModule) {
+			if m.name == "alpha" {
+				m.onStart = cancel // the reload's time is over while alpha starts
+			}
+		})
+		h.write(t, map[string]string{"alpha/10.yaml": alphaV2, "beta/10.yaml": alphaV2})
+		before := h.starts("beta")
+		res, apiErr := h.d.Reload(ctx, audit.Actor{Kind: audit.ActorSignal})
+		if apiErr != nil || !slices.Contains(res.Failed, "beta") || h.starts("beta") != before {
+			t.Fatalf("first reload: %+v %v, %d starts of beta", res, apiErr, h.starts("beta")-before)
+		}
+		if st := h.d.Snapshot().Modules["beta"]; st != ModuleConfigured {
+			t.Fatalf("beta is %s", st)
+		}
+		h.setTweak(nil)
+		if res, apiErr := h.reload(t); apiErr != nil || !slices.Contains(res.Restarted, "beta") {
+			t.Errorf("second reload: %+v %v", res, apiErr)
+		}
+		if st := h.d.Snapshot().Modules["beta"]; st != ModuleRunning || h.starts("beta") != before+1 {
+			t.Errorf("beta is %s after %d starts", st, h.starts("beta")-before)
+		}
+	})
+}
+
+// D-116: an instance that may still run is never started beside, and a
+// reload that changes nothing says so instead of answering ok.
+func TestReloadReportsAStuckModuleEachTime(t *testing.T) {
+	h := newReloadHarness(t, "", baseModules, map[string]string{"alpha/10.yaml": alphaV1})
+	h.instance("alpha", 0).stopErr = errors.New("still active")
+	h.write(t, map[string]string{"alpha/10.yaml": alphaV2})
+	if res, apiErr := h.reload(t); apiErr != nil || !slices.Equal(res.Failed, []string{"alpha"}) {
+		t.Fatalf("first reload: %+v %v", res, apiErr)
+	}
+	before := h.starts("alpha")
+	res, apiErr := h.reload(t)
+	if apiErr != nil || !slices.Equal(res.Failed, []string{"alpha"}) || len(res.Restarted) != 0 ||
+		!slices.ContainsFunc(res.Warnings, func(w string) bool {
+			return strings.Contains(w, "module alpha") && strings.Contains(w, "restart sentineld")
+		}) {
+		t.Errorf("second reload: %+v %v", res, apiErr)
+	}
+	if recs := h.auditRecords(t); recs[len(recs)-1].Result != audit.ResultFailed {
+		t.Errorf("audit outcome %+v", recs[len(recs)-1])
+	}
+	if n := h.starts("alpha"); n != before {
+		t.Errorf("%d starts beside the stuck instance", n-before)
 	}
 }
 

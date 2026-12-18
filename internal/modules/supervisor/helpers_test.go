@@ -326,15 +326,28 @@ func (r *rig) drain() []model.Event {
 
 // syncBuffer is a bytes.Buffer safe for the logger's concurrent writes.
 type syncBuffer struct {
-	mu  sync.Mutex
-	buf []byte
+	mu   sync.Mutex
+	buf  []byte
+	hook func(line string)
 }
 
 func (b *syncBuffer) Write(p []byte) (int, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.buf = append(b.buf, p...)
+	hook := b.hook
+	b.mu.Unlock()
+	if hook != nil {
+		hook(string(p))
+	}
 	return len(p), nil
+}
+
+// onWrite calls hook with every line logged from now on, where it is
+// logged: a test acts there in the middle of an operation.
+func (b *syncBuffer) onWrite(hook func(line string)) {
+	b.mu.Lock()
+	b.hook = hook
+	b.mu.Unlock()
 }
 
 func (b *syncBuffer) String() string {

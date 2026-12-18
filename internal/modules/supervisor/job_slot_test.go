@@ -783,6 +783,92 @@ func TestJobReplaceNoStopWithoutALaunch(t *testing.T) {
 	})
 }
 
+// Audit 3e-6 c1-codex R6 (B-096): a new run that could not start, its
+// program gone or its output file unusable, does not cost the old one. A
+// slot that expires or is canceled while the program is looked at answers
+// as such.
+func TestJobReplaceKeepsTheOldRunWhenTheNewCannotStart(t *testing.T) {
+	noProgram := func(dir string) error { return os.Remove(filepath.Join(dir, "job")) }
+	noOutput := func(dir string) error { return os.RemoveAll(filepath.Join(dir, "out")) }
+	tests := []struct {
+		name  string
+		spoil func(dir string) error
+		// during runs inside the preflight, when it logs what is missing.
+		during func(in *instance, clk *shiftedClock)
+		want   string
+		event  bool
+	}{
+		{"missing program", noProgram, nil, string(FailureNotFound), true},
+		{"missing output directory", noOutput, nil, string(FailureOutput), true},
+		{"missing program, slot expired meanwhile", noProgram,
+			func(_ *instance, clk *shiftedClock) { clk.move(2 * time.Minute) }, failureMissed, false},
+		{"missing program, canceled meanwhile", noProgram, func(in *instance, _ *shiftedClock) {
+			in.mu.Lock()
+			in.runsCollected = true
+			in.mu.Unlock()
+		}, failureCanceled, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				dir := t.TempDir()
+				if err := os.Mkdir(filepath.Join(dir, "out"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "job"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				body := "version: 1\njobs:\n  - {name: a, schedule: \"0 * * * *\", command: " + filepath.Join(dir, "job") +
+					", output: {file: " + filepath.Join(dir, "out", "a.log") + "}" + replaceKey + dayTimeout + "}\n"
+				l, clk := &fakeLauncher{}, &shiftedClock{}
+				in, err := configureProcs(t, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": body}, l)
+				if err != nil {
+					t.Skipf("the temporary directory is not trusted here: %v", err)
+				}
+				r := startOn(t, in, "", clk)
+				defer r.stop(t)
+				tick(time.Hour)
+				if n := l.launches(); n != 1 {
+					t.Fatalf("%d launches of the first run", n)
+				}
+				if tt.during != nil {
+					var once sync.Once
+					r.logs.onWrite(func(line string) {
+						if strings.Contains(line, "the program is missing") {
+							once.Do(func() { tt.during(in, clk) })
+						}
+					})
+				}
+				if err := tt.spoil(dir); err != nil {
+					t.Fatal(err)
+				}
+				tick(time.Hour)
+				old := l.proc(0)
+				if c := old.stopCalls(); len(c) != 0 || hasEnded(old) {
+					t.Errorf("the old run was stopped: %+v", c)
+				}
+				if n := l.launches(); n != 1 {
+					t.Errorf("%d launches", n)
+				}
+				if got := failedOutcomes(r); len(got) != 1 || got[0] != tt.want {
+					t.Errorf("failed outcomes = %v, want %s", got, tt.want)
+				}
+				evs := eventsOf(r.drain(), EventJobFailed)
+				want := 0
+				if tt.event {
+					want = 1
+				}
+				if len(evs) != want || want == 1 && evs[0].Attributes["failure"] != failureLaunch {
+					t.Errorf("job_failed events = %+v, want %d", evs, want)
+				}
+				if rec := oneRunRecord(t, r, "a"); rec.Phase != runRunning {
+					t.Errorf("record = %+v, want the old run's", rec)
+				}
+			})
+		})
+	}
+}
+
 // AC3 (Q1, Q15): a stop that takes minutes still launches the slot it
 // began for; the slots passed meanwhile count once in skipped, none in
 // missed, under both missed_runs; the loop goes on from the first after it.
