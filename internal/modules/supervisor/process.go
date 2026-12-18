@@ -665,9 +665,11 @@ func hasEnded(p proc) bool {
 }
 
 // recordEnd records the end of the watched process lp of s, unless its loop
-// is ending: shutdown is not a failure, and Stop records the end.
+// is ending: shutdown is not a failure, and Stop records the end. It claims
+// the process before it closes the sinks: module Stop may give up waiting
+// for the loop meanwhile and stop what is left (audit 3e-6 c1-codex R9).
 func (in *instance) recordEnd(ctx context.Context, s *service, lp launched, sinks []io.Closer, starting bool) {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || !in.claim(s, lp.proc) {
 		return
 	}
 	closeAll(sinks)

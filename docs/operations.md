@@ -188,9 +188,11 @@ stop, and every later start fails with `bind: Address in use`.
 `sentinelctl reload [-timeout 2m] [-json]` (tier `operate`) or `SIGHUP`. The new
 configuration is validated as a whole; any problem keeps the running one
 and lists every problem. Otherwise only modules whose configuration
-changed restart. `daemon.socket`, `socket_mode`, `socket_group`,
-`state_dir` and `log.format` need a restart (a reload warns and keeps the
-running value). Details: [configuration: reload](configuration.md#reload),
+changed restart, and enabled modules that are down are started again:
+after fixing what kept a module from starting, reload. A module that may
+still run is not: the reload reports it as failed until you restart
+sentineld. `daemon.socket`, `socket_mode`, `socket_group`, `state_dir` and
+`log.format` need a restart (a reload warns and keeps the running value). Details: [configuration: reload](configuration.md#reload),
 D-078.
 
 ## Control socket and tiers

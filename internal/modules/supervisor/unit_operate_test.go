@@ -237,3 +237,39 @@ func TestUnitRevokedSwitch(t *testing.T) {
 		}
 	})
 }
+
+// Audit 3e-6 c1-agy A4 (B-101): the loop may reserve the last attempt
+// between an operator's request and the end of the loop. The restart is
+// then refused, and the exhaustion is still reported once and saved.
+func TestUnitOperatorRestartRefusedLateReportsExhaustion(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fu := &fakeUnits{}
+		newFakeSystemd(fu, dead)
+		in := configureRestart(t, armedUnits, "    recovery: {max_attempts: 1, delay: 10m, cooldown: 1h}\n", fu)
+		r := start(t, in, "")
+		defer r.stop(t)
+		synctest.Wait() // failed; the automatic attempt waits ten minutes
+		s := in.byName["web"]
+		in.mu.Lock()
+		s.st.setBudget(reserve(s.st.budget(), in.rt.Clock.Now())) // the loop's, after act's own check
+		in.mu.Unlock()
+		in.ops <- struct{}{} // as act does for the whole action
+		res := in.restartUnitForOperator(t.Context(), s, "req")
+		<-in.ops
+		if res.err == nil || res.err.Code != api.CodeConflict {
+			t.Fatalf("result %+v, want the budget's refusal", res)
+		}
+		for range 3 {
+			tick(10 * time.Second)
+		}
+		if n := fu.restartCount(); n != 0 {
+			t.Errorf("%d restarts after the refusal", n)
+		}
+		if evs := eventsOf(r.drain(), EventServiceRecoveryExhausted); len(evs) != 1 {
+			t.Errorf("%d exhaustion events, want 1", len(evs))
+		}
+		if st := readFileState(t, r.stateDir); st.Services["web"].ExhaustedAt.IsZero() {
+			t.Error("the exhaustion is not saved")
+		}
+	})
+}

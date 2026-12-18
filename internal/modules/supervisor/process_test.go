@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -783,4 +785,57 @@ func TestLaunchMaskerKeepsEachSecretOnce(t *testing.T) {
 	if len(m) != 2 || !slices.Equal(m[0], []string{"tok-1111"}) || !slices.Equal(m[1], []string{"tok-3333"}) {
 		t.Errorf("masker = %q", m)
 	}
+}
+
+// heldCloser holds its first Close until release is closed, as a sink
+// whose last line waits does, and counts them all.
+type heldCloser struct {
+	entered, release chan struct{}
+	closes           atomic.Int32
+}
+
+func (c *heldCloser) Close() error {
+	if c.closes.Add(1) == 1 {
+		close(c.entered)
+		<-c.release
+	}
+	return nil
+}
+
+// Audit 3e-6 c1-codex R9 (B-098): a process that ended by itself, its end
+// still being recorded when module Stop gives up on the loops, is recorded
+// once: Stop neither closes its sinks again nor calls the end its own.
+func TestProcessEndRecordedOnceBesideStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, map[string]string{"supervisor/a.yaml": workerService}, l)
+		r := start(t, in, "")
+		defer r.stop(t)
+		synctest.Wait()
+		s := in.byName["worker"]
+		if !in.endLoop(t.Context(), s) { // the process stays owned; the test is its loop now
+			t.Fatal("the loop did not end")
+		}
+		p := l.proc(0)
+		p.end(executor.Exit{Code: 3}, nil)
+		sink := &heldCloser{entered: make(chan struct{}), release: make(chan struct{})}
+		sinks := []io.Closer{sink}
+		recorded := make(chan struct{})
+		go func() {
+			defer close(recorded)
+			in.recordEnd(t.Context(), s, launched{proc: p, group: s.group}, sinks, false)
+		}()
+		<-sink.entered
+		if !in.stopOne(t.Context(), s, p, sinks) {
+			t.Error("stopOne reports a process that has ended as not stopped")
+		}
+		close(sink.release)
+		<-recorded
+		if n := sink.closes.Load(); n != 1 {
+			t.Errorf("the sink was closed %d times, want 1", n)
+		}
+		if st := statusOf(t, in, "worker"); st.Phase != phaseExited || st.LastExit == nil || st.LastExit.Code != 3 {
+			t.Errorf("status %+v, want the process's own end", st)
+		}
+	})
 }

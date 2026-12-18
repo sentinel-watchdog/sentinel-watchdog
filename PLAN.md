@@ -144,7 +144,7 @@ sub-phase that is not `done`.
 | 3b | Supervisor: executor, processes, recovery | `done` | v0.2.0 (preview) |
 | 3c | Supervisor: systemd services, cron jobs, logs | `done` | v0.3.0 (preview) |
 | 3d | Packaging and release pipeline | `done` | v0.3.1 (preview): DEB/RPM/APK/tarball, signed checksums |
-| 3e | Hardening and stabilisation | `in progress` | v0.4.0 (preview), then v1.0.0 |
+| 3e | Hardening and stabilisation | `in progress` | v0.4.0 (preview), v0.5.0 (candidate), then v1.0.0 |
 | 4a | Firewall: providers, nftables observe/plan/dry-run | `todo` | v1.1.0 (experimental) |
 | 4b | Firewall: enforcement, confirm, rollback | `todo` | v1.2.0 (experimental) |
 | 4c | Firewall: blocklists, CrowdSec remediation | `todo` | v1.3.0 (firewall stable) |
@@ -255,9 +255,12 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
     docs pass, CHANGELOG 0.4.0, upgrade rehearsal from v0.3.1 on Debian
     and Rocky VMs (`task test-upgrade`, D-115); then the tag v0.4.0
 - [ ] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that
-  sentineld waits for at shutdown (B-095, its own plan); the low audit
-  findings B-096, B-097, B-098, B-100, B-101 in one PR
-- [ ] 3e-7 v0.4.0 run for 14 days on two hosts, then tag v1.0.0
+  sentineld waits for at shutdown (B-095, its own plan)
+- [x] before 1.0: the low audit findings B-096, B-097, B-098, B-100,
+  B-101 (D-116)
+- [ ] 3e-7 the candidate v0.5.0, the code meant to become v1.0.0, run for
+  14 days on two hosts, then tag v1.0.0; a code change makes a new
+  candidate and starts the count again (D-116)
 
 ### Phase 4: Firewall module → v1.x · `todo`
 

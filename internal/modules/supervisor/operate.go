@@ -399,10 +399,10 @@ func (in *instance) restartUnitForOperator(ctx context.Context, s *service, requ
 	var refused *api.Error
 	if s.st.Health == HealthFailed && s.def.Unit.HasRecovery { // a unit only observed has no budget (review 3c-2 P3)
 		b, adm := admit(s.st.budget(), in.rt.Clock.Now(), s.def.Recovery)
-		s.st.setBudget(b)
 		if adm.OK {
+			s.st.setBudget(b)
 			a.n, a.correlation = adm.Attempt, s.st.IncidentID
-		} else {
+		} else { // an exhaustion is the loop's to record, save and report (audit 3e-6 c1-agy A4)
 			refused = errBudgetSpent(s.def.Name)
 		}
 	}

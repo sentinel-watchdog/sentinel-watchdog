@@ -134,6 +134,12 @@ func (e *Executor) Close() { e.close.Do(func() { close(e.done) }) }
 // is recorded (Group) before Start returns; a process whose group cannot
 // be recorded is killed and Start fails, so no process runs unrecorded.
 func (e *Executor) Start(ctx context.Context, spec Spec) (*Process, error) {
+	return e.start(ctx, spec, e.captureGroup)
+}
+
+// start is Start with the function that records the process's group: the
+// tests make it fail, which the system does not do on request.
+func (e *Executor) start(ctx context.Context, spec Spec, capture func(pid int) (Group, error)) (*Process, error) {
 	if err := spec.check(); err != nil {
 		return nil, err
 	}
@@ -189,14 +195,18 @@ func (e *Executor) Start(ctx context.Context, spec Spec) (*Process, error) {
 	stdout.started()
 	stderr.started()
 	p := &Process{pid: cmd.Process.Pid, clock: e.clock, done: make(chan struct{}), outs: []*output{stdout, stderr}}
-	group, groupErr := e.captureGroup(p.pid) // before reaping: the entry exists until then
-	p.group = group
-	go p.reap(cmd)
+	group, groupErr := capture(p.pid) // before reaping: the entry exists until then
 	if groupErr != nil {
-		_ = killGroup(p.pid, syscall.SIGKILL) // ESRCH: already gone
-		<-p.done
+		// Both before reaping, which frees the number for another group; the
+		// process itself too, since it may have left its group: nothing else
+		// would end the wait (audit 3e-6 c2-agy A2).
+		_ = cmd.Process.Kill()                // it may have ended already
+		_ = killGroup(p.pid, syscall.SIGKILL) // ESRCH: already empty
+		p.reap(cmd)
 		return nil, groupErr
 	}
+	p.group = group
+	go p.reap(cmd)
 	return p, nil
 }
 

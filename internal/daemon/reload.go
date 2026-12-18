@@ -291,8 +291,8 @@ func (p *plan) keepBound(old *config.Config, liveLevel bool) {
 // reconfigured in place; starts and reconfigurations run in the new order
 // once the new configuration and channels are published, so what a module
 // emits at once is routed by them (review 3b-4 R2). A module whose old
-// instance did not stop cleanly is never started beside it. Unchanged
-// modules keep running.
+// instance did not stop cleanly is never started beside it, and is
+// reported as failed by every reload. Unchanged modules keep running.
 func (d *Daemon) apply(ctx context.Context, old *config.Config, p plan, deadline time.Time, result *api.ReloadResult) {
 	result.Warnings = append(result.Warnings, p.warnings...)
 	retimed := p.cfg.Daemon.Timezone != old.Daemon.Timezone // modules schedule in it: all restart
@@ -305,7 +305,9 @@ func (d *Daemon) apply(ctx context.Context, old *config.Config, p plan, deadline
 		o, _ := old.Module(name)
 		n, _ := p.cfg.Module(name)
 		r, had := byName[name]
-		return retimed || !o.Equal(n) || had && r.pending
+		// A module that is down is tried again: what stopped it may have been
+		// fixed outside the configuration (audit 3e-6 c2-codex R3).
+		return retimed || !o.Equal(n) || had && (r.pending || d.moduleState(r) != ModuleRunning)
 	}
 
 	// Each module call has shutdown_timeout, cut to what is left of the
@@ -330,7 +332,7 @@ func (d *Daemon) apply(ctx context.Context, old *config.Config, p plan, deadline
 			if !kept {
 				then = "stop it"
 			}
-			result.Warnings = append(result.Warnings, fmt.Sprintf("module %s did not stop earlier (%s) and may still run: restart sentineld to %s",
+			result.Warnings = append(result.Warnings, fmt.Sprintf("module %s is %s and may still run: restart sentineld to %s",
 				r.name, d.moduleState(r), then))
 			continue
 		}
