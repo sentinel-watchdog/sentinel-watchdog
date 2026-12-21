@@ -319,8 +319,9 @@ modules:
 - An empty block (`supervisor:`) means "disabled".
 
 Known modules: `supervisor` (implemented), `firewall` (planned, Phase 4)
-and `remote` (planned, Phase 5). Future modules are selected through
-discovery first (D-067).
+and `remote` (planned, Phase 5). Any other name, such as `monitor`, is
+an unknown module; another module is added only once it is decided
+(D-117).
 
 ## Reload
 

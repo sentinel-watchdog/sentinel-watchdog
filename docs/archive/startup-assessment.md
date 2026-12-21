@@ -1,6 +1,6 @@
 > Historical, not maintained: the agent implications of the product
-> research of 2026-10-07. The points still in force are in
-> [future modules](../future-modules.md).
+> research of 2026-10-07. D-117 (2026-12-20) moved the active tracking
+> of candidate modules, Q-017 and R-023 to the coordination repository.
 
 # Product research: implications for the agent
 
@@ -31,5 +31,4 @@ change. R-023 tracks the correctness risks of any selected agent triage
 capability. Both remain open. Changes require a decision and PR updating
 PLAN, architecture, threat model and release criteria before implementation.
 
-Agent-specific selection criteria: [future modules](../future-modules.md).
 Repository ownership: [project boundaries](../project-layout.md).

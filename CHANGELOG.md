@@ -11,6 +11,9 @@ candidate for 1.0, and not on v0.4.0 (D-116).
 
 ### Changed
 
+- The roadmap ends at Remote: Phase 6+, the candidate Monitor module and
+  their open questions are removed from PLAN and the docs (D-117).
+
 - A reload that changes nothing now reports a module that may still run
   because it did not stop: it answers `partial` and names the module;
   before, it answered ok (D-116).

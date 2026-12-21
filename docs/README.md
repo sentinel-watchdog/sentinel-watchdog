@@ -22,7 +22,6 @@
 | [decisions.md](decisions.md) | Decision log (D-xxx) |
 | [adr/](adr/README.md) | Architecture decision records |
 | [project-layout.md](project-layout.md) | What this repository owns and what belongs elsewhere |
-| [future-modules.md](future-modules.md) | Candidate modules after Remote, and how they are selected |
 
 ## Contributors
 
