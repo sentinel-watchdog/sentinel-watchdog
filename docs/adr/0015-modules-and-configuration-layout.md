@@ -6,6 +6,8 @@
 - Amends: ADR-0001 (package layout), ADR-0002 (event fields and names),
   ADR-0003 (where safety gates live), ADR-0011 (state files)
 - Supersedes: D-007 (`conf.d` fragments), D-042 (main-file-only sections)
+- Amended by D-117: no module after Remote is planned in this repository;
+  the `monitor` module named below is historical and not planned
 
 ## Context
 
@@ -56,7 +58,7 @@ cmd/sentineld, cmd/sentinelctl
         │
 internal/daemon        wiring: module registry, lifecycle, reload; the only package that imports modules
         │
-        ├── internal/modules/   supervisor · firewall · (remote) · (monitor)
+        ├── internal/modules/   supervisor · firewall · (remote)
         │                       never import each other; interact through events or interfaces injected by the daemon
         ├── internal/platform/  adapters to the OS and external systems, shared by modules:
         │                       executor · privilege · systemd · logsource · docker · podman · kubernetes
@@ -76,8 +78,7 @@ Dependency rules, enforced by an architecture test (`go list -deps`):
 
 "Common code" means `core` (services of the daemon) plus `platform`
 (shared adapters): log reading, for example, is `platform/logsource`,
-used by the supervisor (`logs <name>`), firewall WAF adapters and the
-future monitor.
+used by the supervisor (`logs <name>`) and the firewall WAF adapters.
 
 ### 2. Module contract
 
@@ -178,7 +179,7 @@ Rules:
 4. **Enabled module without directory:** the module decides: the
    supervisor starts empty with a warning; the firewall refuses to start.
 5. **Module names are closed.** An unknown key under `modules` is an
-   error; a known but unimplemented module (`remote`, `monitor` until
+   error; a known but unimplemented module (`firewall`, `remote` until
    their phases) is "planned but not implemented".
 6. **Inside a module directory:** regular `*.yaml`/`*.yml` files in
    lexical byte order, hidden files ignored, subdirectories ignored with

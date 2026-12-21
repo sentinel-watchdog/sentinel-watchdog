@@ -44,7 +44,6 @@ See [project boundaries](project-layout.md).
 | Supervisor module | `modules/supervisor` (HTTP, process and systemd services, cron jobs, recovery, logs) | HTTP targets, supervised processes, systemd units, the journal | 3a to 3c |
 | Firewall module | `modules/firewall/…` (model, planner, transaction, nftables, iptables, blocklist, crowdsec, waf, networkpolicy) | `nft`, `iptables-*`, `ipset`, CrowdSec LAPI, WAF/proxy logs, Kubernetes API | 4a to 4f |
 | Remote module | `modules/remote/…` | fleet backend (separate project; agent-side contract) | 5 |
-| Monitor candidate | `modules/monitor/…` (reserved name, D-062; scope selected through [discovery](future-modules.md), D-067) | candidate watched paths, package database, advisory feeds | 6+ |
 | Control plane | `daemon`, `cmd/*`, `pkg/api` | Unix socket | 2c |
 | Packaging | `.goreleaser.yaml` today; `deploy/`, `packaging/` | none | 2c-4, 3d |
 
@@ -55,7 +54,7 @@ cmd/sentineld, cmd/sentinelctl
         │
 internal/daemon        wiring: module registry, lifecycle, reload; the only package that imports modules
         │
-        ├── internal/modules/   supervisor · (firewall) · (remote) · (monitor)
+        ├── internal/modules/   supervisor · (firewall) · (remote)
         │                       never import each other; interact through events or interfaces injected by the daemon
         ├── internal/platform/  executor · privilege · systemd · logsource · journald · peercred · sdnotify ·
         │                       (docker) · (podman) · (kubernetes)
@@ -69,10 +68,10 @@ internal/daemon        wiring: module registry, lifecycle, reload; the only pack
   `internal/version`, `pkg/*` and its own sub-packages; `pkg` imports nothing internal. A module never imports
   another module, `daemon` or `cmd`. `internal/archtest` enforces these
   rules; a failing archtest is a design error.
-- Example: inside the firewall module, blocklists will receive a
-  `SetUpdater` interface and CrowdSec will be a blocklist source; a future
-  monitor module would ask the firewall to block through an interface
-  injected by the daemon.
+- Example: in Phase 4c, firewall blocklists will receive a `SetUpdater`
+  interface and CrowdSec will be a blocklist source; any other module
+  would ask the firewall to block through an interface injected by the
+  daemon.
 - Interfaces are declared by their consumer. There is no `pkg/provider`;
   public wire types live in `pkg/model` and `pkg/api` (ADR-0004).
 - Modules are built by explicit factories in `internal/daemon`. Every
@@ -199,7 +198,6 @@ Planned entries have no code yet.
 | `internal/modules/supervisor` | The supervisor module; see [Supervisor module](#supervisor-module) | 3a to 3c |
 | `internal/modules/firewall` | Firewall module: model, planner, transaction, nftables, iptables, blocklist, crowdsec, waf, networkpolicy | planned, 4 |
 | `internal/modules/remote` | Remote module, agent side | planned, 5 |
-| `internal/modules/monitor` | Candidate, created only if selected (D-067) | 6+ |
 | `internal/archtest` | Tests enforcing the ADR-0015 dependency rules; no production code | 2a |
 | `internal/version` | Build metadata through `-ldflags -X` | 0 |
 | `pkg/model` | Public types: `Event`, severities, core event types | 2b |

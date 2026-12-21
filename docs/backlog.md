@@ -130,8 +130,3 @@ WAF/proxy adapters (HAProxy, Caddy, Envoy, generic); admission
 integration; eBPF/CNI-specific policies; `DOCKER-USER` / forward rules
 (explicit opt-in); advanced remediation workflows; out-of-process
 firewall agent (R-015).
-
-Future directions: OpenObserve, Prometheus and Grafana integrations;
-host integrity; inventory/vulnerability triage; operational/security
-correlation. All require discovery (D-067,
-[candidate roles](future-modules.md)).

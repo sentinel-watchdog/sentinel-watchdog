@@ -50,11 +50,11 @@ and modules that the configuration enables (D-063, ADR-0015).
 | Supervisor module | Services (systemd units, supervised processes, HTTP endpoints) and jobs (cron): checks, bounded recovery (restart with backoff and loop protection), events and notifications | 3 | v1.0.0 |
 | Firewall module | Host firewall in a dedicated nftables table (iptables fallback) with plan / apply / confirm / rollback; dynamic blocklists; Sentinel as a CrowdSec remediation component; WAF/reverse-proxy adapters; works on container hosts and Kubernetes nodes without breaking what Docker, the CNI or kube-proxy manage; NetworkPolicy planning | 4 | v1.1 … v1.6 |
 | Remote module | Connection to a dashboard (separate project): enrollment, configuration delivery, event and status sync | 5 | later |
-| Future modules (Monitor candidate) | Discover and select services after Remote: candidate host integrity, inventory/vulnerability triage and observability integrations; scope and module boundaries decided before delivery (D-067) | 6+ | exploratory |
 
 Sentinel orchestrates; it does not replace CrowdSec, a WAF, a CNI or the
 container runtime. More modules can be added later without touching the
-core (ADR-0015).
+core (ADR-0015). The plan ends at Remote; how another module or
+integration is added is in [After Remote](#after-remote-outside-this-plan-d-117).
 
 ## 2. Binding decisions
 
@@ -86,7 +86,7 @@ core (ADR-0015).
 
 Every decision is in the [decision log](docs/decisions.md) (D-xxx) and
 the [ADRs](docs/adr/README.md); the ones that shape the plan are D-063
-(ADR-0015), D-065, D-066 and D-067.
+(ADR-0015), D-065, D-066, D-067 and D-117.
 
 ## 4. Risks
 
@@ -109,12 +109,11 @@ the [ADRs](docs/adr/README.md); the ones that shape the plan are D-063
 | R-015 | One process holds every privilege of every enabled domain. | Disabled domains not constructed; seams for an out-of-process firewall agent if needed (ADR-0001). |
 | R-016 | Privileged integration tests could modify the CI runner's network. | Run only in disposable containers with their own netns; separate, opt-in jobs (D-043). |
 | R-017 | NetworkPolicy objects give a false sense of isolation without a policy-capable CNI. | Never report enforcement as `supported` from heuristics; docs and status state the CNI dependency (D-038). |
-| R-018 | The full scope (supervisor, firewall with containers/Kubernetes/WAF, remote, monitor) is large for two developers working as a hobby. | One module at a time; v1.0.0 is the supervisor only; the firewall ships in 1.x marked experimental until 4c; remote and monitor are not planned in detail before their ADRs (D-065); strict "planned features fail loudly" keeps partial releases honest. |
+| R-018 | The full scope (supervisor, firewall with containers/Kubernetes/WAF, remote) is large for two developers working as a hobby. | One module at a time; v1.0.0 is the supervisor only; the firewall ships in 1.x marked experimental until 4c; remote is not planned in detail before its ADR (D-065); later modules are not planned here until decided (D-117); strict "planned features fail loudly" keeps partial releases honest. |
 | R-019 | client-go adds a large dependency graph and follows the Kubernetes release cadence. | Confined to one package, pinned, Dependabot-updated one minor at a time, size tracked, `nokubernetes` build tag (D-055). |
 | R-020 | Integration tests on personal VMs are not reproducible by contributors. | Same tests also run on GitHub-hosted runners where possible; VM runs are documented in `docs/development.md` (D-056). |
 | R-021 | The remote module turns the dashboard into a path to root on every node (configuration contains commands run as root). | Design-first ADR (Phase 5): enrollment, mTLS, signed bundles, outbound-only connection; module switches, safety gates and command execution stay under the local central file (ADR-0015 rule 1). |
 | R-022 | The module framework is designed before its consumers and turns out wrong or over-general. | Minimal contract (ADR-0015 §2), exercised by a test module in 2a and by the supervisor in 3; reviewed at the start of Phase 4 when the second module arrives. |
-| R-023 | Vulnerability matching, stale feeds or inferred exposure produce misleading priorities or silently hide urgent findings. | Proposed Monitor experiment (Q-017): distro-aware scanner evidence, explicit unknown states, dated provenance, independent review of excluded/lower-ranked findings, and post-remediation verification; see [agent implications](docs/future-modules.md#agent-implications-of-product-research). |
 | R-024 | Kernel bugs in LSM mediation of AF_UNIX sockets crash the host: on Ubuntu `7.0.0-1014-aws`, a `write(2)` on a connected datagram socket under AppArmor (Docker's profile) oopsed in `update_sk_ctx` and hung the machine (2026-10-15). A future AppArmor profile for sentineld (B-048) would put its own sockets under the same mediation. | sd_notify uses unconnected `sendto` like libsystemd (D-079); any AppArmor profile is tested on the supported kernels before it ships; the bug is reported to Ubuntu; `test-linux` hosts run a kernel without the bug. |
 
 
@@ -152,7 +151,6 @@ sub-phase that is not `done`.
 | 4e | Firewall: NetworkPolicy, WAF adapters | `todo` | v1.5.0 |
 | 4f | Firewall: iptables backend | `todo` | v1.6.0 |
 | 5 | Remote module: agent side (design first) | `todo` | ADR, then sub-phases |
-| 6+ | Future modules: discovery first (Monitor candidate, Q-015/Q-018) | `todo` | Select problem/service, experiment, ADR, then sub-phases |
 
 The checklists of the done phases 0 to 3b are archived in
 [docs/archive/plan-done-phases.md](docs/archive/plan-done-phases.md).
@@ -301,27 +299,15 @@ each sub-phase from the ADRs.
 - [ ] Agent sub-phases defined after the ADR; backend/web delivery belongs
   to the dashboard project(s), with independent plans and releases
 
-### Phase 6+ (Future modules): discovery before delivery · `todo`
+### After Remote: outside this plan (D-117)
 
-- [ ] Complete a discovery stage for each candidate: target operator,
-  problem, service, integration boundaries, minimum scope, experiment and
-  go/narrow/defer/reject decision ([discovery process](docs/future-modules.md), D-067)
-- [ ] Resolve Q-017 for the agent: review product validation evidence and
-  [agent implications](docs/future-modules.md#agent-implications-of-product-research); revise D-065 through a
-  decision and PR only if an agent roadmap change is justified
-- [ ] Decide Q-015: select Monitor scope from candidate host integrity,
-  package inventory, vulnerability triage and dashboard sync capabilities
-- [ ] Decide Q-018: evaluate OpenObserve, Prometheus and Grafana integrations
-  and whether the chosen capability needs a module, adapter or exporter
-- [ ] For each selected direction: ADR, security/dependency review,
-  acceptance criteria and delivery sub-phases; no release date before selection
-
-### Product coordination: outside agent delivery (D-068)
-
-The proposed commercial experiment, interviews, report-import research and
-priced pilots are tracked in the private coordination repository (D-073).
-They are not agent phase checkboxes or agent release requirements. The [agent implications](docs/future-modules.md#agent-implications-of-product-research)
-record only the constraints and evidence needed for Q-017 and R-023.
+Candidate modules and integrations, their research and experiments, the
+product roadmap and commercial validation are kept in the private
+coordination repository (D-073). They are not agent phase checkboxes or
+release requirements. A module or integration is added to this plan by
+an agent pull request with the decision that accepts it, an ADR, a
+security and dependency review, acceptance criteria and delivery
+sub-phases.
 
 ### Backlog (unscheduled)
 
@@ -366,20 +352,6 @@ Phase numbers before D-065, as used in ADR-0001…0014 and D-001…D-062:
 - Q-014: arm64 test machines may become available. Until then arm64 is
   covered by cross-compilation and CI (QEMU on GitHub runners); when a
   machine exists, add it to `task test-vm` (D-056).
-- Q-015: Monitor module (D-062): scope versus Wazuh/OSSEC (agent only, no
-  manager/SIEM; rootcheck and log analysis in or out?), whether the
-  planned `log` service type belongs there instead, vulnerability feed
-  sources (OSV, distribution trackers) and their licensing. Decide during
-  Phase 6+ discovery (D-067).
-- Q-017: Agent roadmap impact of product validation: does reviewed operator
-  evidence justify reprioritising agent capabilities? Commercial research
-  is owned by product coordination (D-068); [agent implications](docs/future-modules.md#agent-implications-of-product-research)
-  remain local. Open source and Go learning remain first (D-066). Resolve
-  before reordering D-065; phase statuses and v1.0.0 scope stay unchanged.
-- Q-018: Observability service: what concrete operator problem should
-  Sentinel solve with OpenObserve, Prometheus or Grafana? Decide export,
-  collection/query/correlation boundaries, reuse of existing tools and
-  module versus adapter/exporter ownership during discovery (D-067).
-
 Closed: Q-002 (D-040), Q-016 (D-075), Q-003 (D-057), Q-004 (D-047), Q-005 (D-048),
 Q-007 (D-054), Q-008 (D-055), Q-009 (D-049), Q-010 (D-063), Q-012 (D-057).
+Moved out of this plan by D-117: Q-015, Q-017, Q-018.

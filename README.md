@@ -27,7 +27,6 @@ the configuration enables:
 | **Supervisor** | Watch systemd units, supervised processes, HTTP endpoints and cron jobs; restart with bounded recovery; notify through webhooks | v1.0.0 |
 | **Firewall** | Manage a dedicated nftables table (iptables fallback) with plan / apply / confirm / rollback; blocklists; act as a CrowdSec remediation component; WAF integrations; container hosts and Kubernetes nodes | v1.1 … v1.6 |
 | **Remote** | Agent-side outbound connection to a fleet backend for configuration and status | later |
-| **Future modules** | Exploratory: Monitor (host integrity, inventory, vulnerabilities) and observability integrations; discovery determines services and scope | after Remote |
 
 Sentinel orchestrates; it does not replace CrowdSec, a WAF, a CNI or the
 container runtime.
@@ -46,10 +45,10 @@ container runtime.
 > compatible across 1.x is listed in
 > [compatibility](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/compatibility.md). The status of each phase is in
 > [PLAN.md §7](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/PLAN.md#7-phases); the documentation is in
-> [docs/](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/README.md). The architecture
-> ([ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md)) defines
-> the Supervisor, Firewall, Remote sequence; future modules require
-> [product discovery](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/future-modules.md) first.
+> [docs/](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/README.md). [ADR-0015](https://github.com/sentinel-watchdog/sentinel-watchdog/blob/main/docs/adr/0015-modules-and-configuration-layout.md)
+> describes the module architecture; the roadmap schedules Supervisor,
+> Firewall, then Remote, and a later module only once it is decided
+> (D-065, D-117).
 
 ## Roadmap
 
@@ -60,7 +59,6 @@ container runtime.
 | 3 | Supervisor module: HTTP, processes, recovery, systemd, cron; packages (DEB/RPM/APK/tarball, signed releases); hardening | **v1.0.0** |
 | 4 | Firewall module: nftables plan/apply/rollback, blocklists, CrowdSec, containers and Kubernetes, NetworkPolicy, WAF, iptables | v1.1 … v1.6 |
 | 5 | Remote module: agent-side protocol, trust model and integration | later |
-| 6+ | Future-module discovery, then selected capabilities (Monitor and observability candidates) | exploratory |
 
 Versioning: semantic versioning; new modules and capabilities arrive in
 minor releases; a major release only for breaking changes (D-065).
