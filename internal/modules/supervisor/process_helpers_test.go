@@ -42,6 +42,7 @@ type fakeLauncher struct {
 	// holds every Cleanup the same way.
 	gate        chan struct{}
 	cleanupGate chan struct{}
+	stubborn    bool // of the processes launched from now on
 	closed      bool
 	pid         int
 	// before, when set, runs at the start of every Launch: a test looks
@@ -105,7 +106,7 @@ func (l *fakeLauncher) Launch(ctx context.Context, spec executor.Spec) (launched
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.pid++
-	p := &fakeProcess{done: make(chan struct{})}
+	p := &fakeProcess{done: make(chan struct{}), stubborn: l.stubborn}
 	l.specs = append(l.specs, spec)
 	l.procs = append(l.procs, p)
 	if spec.Stdout != nil {

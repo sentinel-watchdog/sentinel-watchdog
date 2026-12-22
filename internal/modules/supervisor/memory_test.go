@@ -314,7 +314,7 @@ func TestStopGivesUpOnAMemoryStopInProgress(t *testing.T) {
 		r := start(t, in, "")
 		synctest.Wait()
 		p := l.proc(0)
-		setStubborn(p)
+		setUnkillable(p) // module Stop kills one that only ignores its signal
 		l.setRSS(fixedRSS(memLimit + 1))
 		tick(memorySampleInterval) // the intent is written, the stop waits for the process
 		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
@@ -326,6 +326,241 @@ func TestStopGivesUpOnAMemoryStopInProgress(t *testing.T) {
 		synctest.Wait()
 		if stop := entries(r, actionStop); len(stop) != 2 || stop[1].Result != audit.ResultOK {
 			t.Errorf("stop records %+v", stop)
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// besideMemoryStop is a service over its memory limit whose stop_timeout
+// (5m) outlasts every deadline of the tests, a second service and a job;
+// the programs are told apart by their argument.
+const besideMemoryStop = "version: 1\nservices:\n" +
+	"  - name: greedy\n    command: /bin/sh\n    args: [greedy]\n    startup_grace: 0s\n    stop_timeout: 5m\n" +
+	"    limits: {memory: 64MiB}\n    recovery: {delay: 1s}\n    notifications: [ops]\n" +
+	"  - name: web\n    command: /bin/sh\n    args: [web]\n    startup_grace: 0s\n    stop_signal: SIGINT\n    stop_timeout: 3s\n" +
+	"    notifications: [ops]\n" +
+	"jobs:\n  - {name: tick, schedule: \"* * * * *\", command: /bin/sh, args: [job], stop_timeout: 4s, notifications: [ops]}\n"
+
+// startBesideMemoryStop starts besideMemoryStop and returns the processes of
+// its two services and of the job's first run.
+func startBesideMemoryStop(t *testing.T, l *fakeLauncher) (r *rig, greedy, web, job *fakeProcess) {
+	t.Helper()
+	in := mustConfigureProcs(t, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": besideMemoryStop}, l)
+	r = start(t, in, "")
+	tick(time.Minute)
+	greedies, webs, jobs := launchesOf(l, "greedy"), launchesOf(l, "web"), launchesOf(l, "job")
+	if len(greedies) != 1 || len(webs) != 1 || len(jobs) != 1 {
+		t.Fatalf("launches: greedy %v, web %v, job %v", greedies, webs, jobs)
+	}
+	return r, l.proc(greedies[0]), l.proc(webs[0]), l.proc(jobs[0])
+}
+
+// B-095: a memory stop in progress does not hold back module Stop: the
+// other services and the runs get their own stop signal at once. The
+// process being stopped for its memory gets no second stop signal, but
+// SIGKILL just before the deadline, and its end is recorded once.
+func TestStopDoesNotWaitForAMemoryStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		r, greedy, web, job := startBesideMemoryStop(t, l)
+		in := r.in
+		setStubborn(greedy)
+		defer greedy.end(executor.Exit{}, nil) // a failure must not leave the bubble blocked
+		l.setRSS(fixedRSS(memLimit + 1))
+		tick(memorySampleInterval)
+		if calls := greedy.stopCalls(); len(calls) != 1 {
+			t.Fatalf("no memory stop in progress: %+v", calls)
+		}
+		r.drain()
+		const budget = 10 * time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		defer cancel()
+		begin := time.Now()
+		stopped := make(chan error, 1)
+		go func() { stopped <- in.Stop(ctx) }()
+		synctest.Wait()
+
+		if calls := web.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGINT, 3 * time.Second}) {
+			t.Errorf("the other service's stops during the memory stop: %+v", calls)
+		}
+		if calls := job.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGTERM, 4 * time.Second}) {
+			t.Errorf("the job's stops during the memory stop: %+v", calls)
+		}
+		tick(budget - killWait - time.Millisecond) // well past the restart delay
+		if calls := greedy.stopCalls(); len(calls) != 1 {
+			t.Errorf("stops of the process in a memory stop before the deadline: %+v", calls)
+		}
+		if err := <-stopped; err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if took := time.Since(begin); took >= budget {
+			t.Errorf("Stop took %v, past its deadline", took)
+		}
+		want := []stopCall{{syscall.SIGTERM, 5 * time.Minute}, {syscall.SIGKILL, 0}}
+		if calls := greedy.stopCalls(); !slices.Equal(calls, want) {
+			t.Errorf("stops of the process in a memory stop: %+v, want %+v", calls, want)
+		}
+		failed := eventsOf(r.drain(), EventServiceFailed)
+		if len(failed) != 1 || failed[0].Attributes["failure"] != string(FailureMemory) {
+			t.Errorf("service_failed events %+v, want one, for the memory limit", failed)
+		}
+		if n := l.launches(); n != 3 {
+			t.Errorf("%d launches, want 3: something was launched during Stop", n)
+		}
+		if len(web.stopCalls()) != 1 || len(job.stopCalls()) != 1 || statusOf(t, in, "web").LastExit == nil {
+			t.Errorf("the others did not end by their own signal: web %+v, job %+v", web.stopCalls(), job.stopCalls())
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// Review of B-095 F3: nor does the end of a memory stop: the outcome's
+// audit write, up to auditTimeout, comes after the process has ended.
+func TestStopDoesNotWaitForAMemoryStopsOutcome(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		r, greedy, web, job := startBesideMemoryStop(t, l)
+		stuck := make(chan struct{})
+		r.audit.mu.Lock()
+		r.audit.stuck, r.audit.stuckOn = stuck, audit.ResultOK
+		r.audit.mu.Unlock()
+		l.setRSS(fixedRSS(memLimit + 1))
+		tick(memorySampleInterval)
+		if !hasEnded(greedy) {
+			t.Fatal("the memory stop has not ended the process")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		stopped := make(chan struct{})
+		go func() { _ = r.in.Stop(ctx); close(stopped) }()
+		synctest.Wait()
+		if len(web.stopCalls()) != 1 || len(job.stopCalls()) != 1 {
+			t.Errorf("stops while the outcome is written: web %+v, job %+v", web.stopCalls(), job.stopCalls())
+		}
+		close(stuck)
+		<-stopped
+		synctest.Wait()
+		_ = r.dir.Close()
+	})
+}
+
+// Review of B-095 F1, F2: a memory stop that gave up is over: module Stop
+// stops the process at once, as any other, with or without a deadline, and
+// always records its end, also when it comes with the deadline.
+func TestStopAfterAFailedMemoryStop(t *testing.T) {
+	tests := []struct {
+		name  string
+		bound time.Duration // 0: no deadline
+	}{
+		{"no deadline", 0},
+		{"long deadline", 30 * time.Second},
+		{"at the deadline", killWait},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			for range 20 { // the end and the deadline together: a race
+				synctest.Test(t, func(t *testing.T) {
+					l := &fakeLauncher{}
+					in := mustConfigureProcs(t, memFiles(""), l)
+					r := start(t, in, "")
+					synctest.Wait()
+					p := l.proc(0)
+					setStubborn(p)
+					defer p.end(executor.Exit{}, nil)
+					l.setRSS(fixedRSS(memLimit + 1))
+					tick(memorySampleInterval)
+					tick(3*time.Second + cleanupTimeout) // the memory stop gives up
+					p.mu.Lock()
+					p.stubborn, p.killedAtDeadline = false, tt.bound == killWait
+					p.mu.Unlock()
+					ctx, cancel := context.WithCancel(t.Context())
+					if tt.bound > 0 {
+						ctx, cancel = context.WithTimeout(t.Context(), tt.bound)
+					}
+					defer cancel()
+					begin := time.Now()
+					go func() { _ = in.Stop(ctx) }()
+					tick(time.Second)
+					if s := statusOf(t, in, "worker"); s.Pid != 0 || s.Phase != phaseStopped {
+						t.Errorf("%v after Stop began: %+v", time.Since(begin), s)
+					}
+					if st := readFileState(t, r.stateDir); len(st.Groups) != 0 && tt.bound != killWait {
+						t.Errorf("groups left: %+v", st.Groups)
+					}
+					_ = r.dir.Close()
+				})
+				if t.Failed() {
+					return
+				}
+			}
+		})
+	}
+}
+
+// Re-review of B-095 R3: a process that ends while its failed memory stop
+// still writes the outcome is recorded by that stop when module Stop has
+// ended the loop's watch meanwhile and its deadline has passed.
+func TestFailedMemoryStopRecordsTheEndDuringStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, memFiles("    notifications: [ops]\n"), l)
+		r := start(t, in, "")
+		synctest.Wait()
+		p := l.proc(0)
+		setUnkillable(p)
+		stuck := make(chan struct{})
+		r.audit.mu.Lock()
+		r.audit.stuck, r.audit.stuckOn = stuck, audit.ResultFailed
+		r.audit.mu.Unlock()
+		l.setRSS(fixedRSS(memLimit + 1))
+		tick(memorySampleInterval)
+		tick(3*time.Second + cleanupTimeout) // the memory stop gives up
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		stopped := make(chan struct{})
+		go func() { _ = in.Stop(ctx); close(stopped) }()
+		tick(500 * time.Millisecond)
+		p.end(executor.Exit{Code: -1, Signal: "SIGKILL"}, nil)
+		<-stopped
+		close(stuck)
+		synctest.Wait()
+		if s := statusOf(t, in, "worker"); s.Pid != 0 || s.Failures != 1 || s.LastFailure != string(FailureMemory) {
+			t.Errorf("the end was not recorded once as memory_limit: %+v", s)
+		}
+		if n := countTypes(r.drain())[EventServiceFailed]; n != 1 {
+			t.Errorf("%d service_failed", n)
+		}
+		_ = r.dir.Close()
+	})
+}
+
+// B-095: a sample over the limit that comes back once module Stop has
+// begun starts no memory stop: the process is stopped as every other, with
+// its own signal, and its end is not a failure.
+func TestNoMemoryStopOnceStopHasBegun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, memFiles("    notifications: [ops]\n"), l)
+		r := start(t, in, "")
+		synctest.Wait()
+		stopped := make(chan error, 1)
+		l.setRSS(func(int) (uint64, error) {
+			go func() { stopped <- in.Stop(context.Background()) }()
+			time.Sleep(time.Millisecond) // over once Stop waits: every loop's context has ended by then
+			return memLimit + 1, nil
+		})
+		tick(memorySampleInterval)
+		if err := <-stopped; err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if calls := l.proc(0).stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGTERM, 3 * time.Second}) {
+			t.Errorf("stops %+v", calls)
+		}
+		if n := countTypes(r.drain())[EventServiceFailed]; n != 0 {
+			t.Errorf("%d service_failed for a process sentineld stopped", n)
+		}
+		if stop := entries(r, actionStop); len(stop) != 0 {
+			t.Errorf("memory stop records %+v", stop)
 		}
 		_ = r.dir.Close()
 	})
@@ -427,7 +662,7 @@ func TestMemoryStopBeyondTheDaemonsDeadline(t *testing.T) {
 		r := start(t, in, "")
 		synctest.Wait()
 		p := l.proc(0)
-		setStubborn(p)
+		setUnkillable(p) // module Stop kills one that only ignores its signal
 		l.setRSS(fixedRSS(memLimit + 1))
 		tick(memorySampleInterval)
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -497,9 +732,9 @@ func TestMemorySampledAfterAdoption(t *testing.T) {
 	})
 }
 
-// Review 3b-6 C1: when module Stop gives up waiting for the loop and stops
-// the process too, both stops may return; the end is recorded once, by
-// the first to claim it (here the memory stop: a failure, not a stop).
+// Review 3b-6 C1: when module Stop kills the process and its deadline ends
+// before the memory stop has returned, the end is recorded once, by the
+// memory stop: a failure, not a stop.
 func TestMemoryStopAndModuleStopRecordOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l := &fakeLauncher{}
@@ -515,16 +750,14 @@ func TestMemoryStopAndModuleStopRecordOnce(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		go func() { _ = in.Stop(ctx) }()
-		tick(time.Second) // module Stop gave up on the loop and stops the process itself
+		tick(time.Second) // module Stop has killed the process; the memory stop has not returned
 		p.mu.Lock()
 		holds := slices.Clone(p.holds)
 		p.mu.Unlock()
 		if len(holds) != 2 {
-			t.Fatalf("%d stops in flight, want the memory stop and module Stop's", len(holds))
+			t.Fatalf("%d stops, want the memory stop's and module Stop's SIGKILL", len(holds))
 		}
-		close(holds[0])
-		synctest.Wait()
-		close(holds[1])
+		close(holds[0]) // SIGKILL waits for no hold
 		synctest.Wait()
 		s := statusOf(t, in, "worker")
 		if s.Phase != phaseExited || s.LastFailure != string(FailureMemory) || s.Failures != 1 {

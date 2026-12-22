@@ -362,18 +362,23 @@ Residuals (D-084 (2), D-086): a process that leaves its group or session
 (`setsid`) escapes; after a `kill -9` of sentineld outside systemd, the
 leftovers run until sentineld starts again; a group and a session both
 reused by unrelated programs while sentineld was down would match. Under
-systemd, `KillMode=control-group` kills the whole tree.
+systemd, the packaged unit (`KillMode=mixed`) kills the whole tree as soon
+as sentineld has ended, also after a crash: with `SIGKILL`, without the
+programs' `stop_signal`.
 
-At shutdown, job runs and process services are stopped at the same time,
-each with its `stop_signal`; `processes: false` stops the services
-first, then the job runs. Under systemd, programs also receive `SIGTERM`
-from `systemctl stop`, whatever their `stop_signal`. The supervisor's
+At shutdown, and on a reload to `processes: false`, job runs and process
+services are stopped at the same time, each with its `stop_signal`. A
+service already being stopped for its memory limit does not hold back the
+others and gets no second stop signal. Under systemd, `systemctl stop`
+signals sentineld only (`KillMode=mixed` in the packaged unit, D-118); in
+a unit of your own without it, programs also receive `SIGTERM` from
+systemd, whatever their `stop_signal`. The supervisor's
 stop deadline comes before sentineld gives up on it: by a quarter of its
 share of `daemon.shutdown_timeout`, at most one second (on a reload, by a
 quarter of the reload's limit), so the last kills and the state are
-written. A job run still alive 100 ms before that deadline (at the
-deadline when 200 ms or less are left) gets `SIGKILL` and is reported
-`canceled`; a run already being stopped for its timeout or for a
+written. A program still alive 100 ms before that deadline (at the
+deadline when 200 ms or less are left) gets `SIGKILL`; a job run is then
+reported `canceled`, but a run already being stopped for its timeout or for a
 replacement keeps that result (D-113).
 
 ### Output and its secrets
@@ -1207,7 +1212,7 @@ If the state file cannot be written, supervision goes on, and
 started meanwhile has its group recorded in memory only: if sentineld is
 then killed outside systemd, a descendant that survived is not cleaned
 at the next start (residual, D-092; under systemd
-`KillMode=control-group` ends the whole tree).
+the packaged unit ends the whole tree).
 
 ## Troubleshooting
 

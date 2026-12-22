@@ -17,9 +17,19 @@ candidate for 1.0, and not on v0.4.0 (D-116).
 - A reload that changes nothing now reports a module that may still run
   because it did not stop: it answers `partial` and names the module;
   before, it answered ok (D-116).
+- The packaged systemd unit sets `KillMode=mixed`: `systemctl stop` and
+  `restart` signal sentineld only, which stops each program with its own
+  `stop_signal`; before, every program also got `SIGTERM` from systemd. If
+  sentineld itself is killed, systemd now ends the programs with `SIGKILL`
+  at once (D-118).
 
 ### Fixed
 
+- At shutdown, a service being stopped for its memory limit no longer holds
+  back the stop of the other services and of the job runs, which could then
+  be killed without time to end (D-118).
+- A reload to `processes: false` stops the job runs together with the
+  services; a slow service could use up the time of the runs (D-118).
 - A reload that changes nothing starts an enabled module that is down,
   because its start failed or the reload's time was over; it answered ok
   and left the module down (B-097).

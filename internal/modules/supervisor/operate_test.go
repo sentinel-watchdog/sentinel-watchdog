@@ -78,6 +78,12 @@ func setStubborn(p *fakeProcess) {
 	p.mu.Unlock()
 }
 
+func setUnkillable(p *fakeProcess) {
+	p.mu.Lock()
+	p.unkillable = true
+	p.mu.Unlock()
+}
+
 // D-089: stop stops the process with its own signal and timeout, holds it
 // stopped (persisted), is not a failure and is audited with the request;
 // start launches it again, not as a recovery attempt.
@@ -842,6 +848,41 @@ func TestOperatorActionDuringStop(t *testing.T) {
 		if l.launches() != 1 || len(in.retired) != 0 {
 			t.Errorf("%d launches, retired %v", l.launches(), in.retired)
 		}
+	})
+}
+
+// Review of B-095 F4: an action still stopping the process when Stop begins
+// ends first: the process gets its stop signal once.
+func TestStopDoesNotRepeatAnOperatorsStop(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		in := mustConfigureProcs(t, opFiles(""), l)
+		r := start(t, in, "")
+		synctest.Wait()
+		p := l.proc(0)
+		p.mu.Lock()
+		p.held = true
+		p.mu.Unlock()
+		if res := mustDo(t, in, api.SupervisorStop, "worker"); res.Done {
+			t.Fatal("the action is over: nothing to test")
+		}
+		p.mu.Lock()
+		p.held = false // the action's stop only
+		hold := p.holds[0]
+		p.mu.Unlock()
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		stopped := make(chan error, 1)
+		go func() { stopped <- in.Stop(ctx) }()
+		synctest.Wait()
+		close(hold)
+		if err := <-stopped; err != nil {
+			t.Errorf("Stop: %v", err)
+		}
+		if calls := p.stopCalls(); len(calls) != 1 {
+			t.Errorf("stops %+v, want the action's only", calls)
+		}
+		_ = r.dir.Close()
 	})
 }
 

@@ -101,16 +101,29 @@ func (in *instance) checkMemory(ctx context.Context, s *service, lp launched, si
 // (review 3b-6 R1, rejected: the group is killed rather than orphaned).
 // It reports whether the process ended and was recorded; otherwise the
 // process stays owned and watched, and its end is still memory_limit.
+// None begins once the loop is asked to end: whoever asked stops the
+// process, and module Stop knows from memoryStopping which loops not to
+// wait for.
 func (in *instance) memoryStop(ctx context.Context, s *service, lp launched, sinks []io.Closer, rss uint64, starting bool) bool {
 	pr := s.def.Process
 	in.mu.Lock()
+	if ctx.Err() != nil {
+		in.mu.Unlock()
+		return false
+	}
 	incident := s.st.IncidentID
 	if s.st.Health != HealthFailed {
 		incident = model.NewEventID()
 	}
 	s.over = &memoryOver{rss: rss, incident: incident}
+	s.memoryStopping = true
 	s.phase = phaseStopping
 	in.mu.Unlock()
+	defer func() {
+		in.mu.Lock()
+		s.memoryStopping = false
+		in.mu.Unlock()
+	}()
 	in.log.Warn("supervisor stops the process: its memory is over the limit", "service", s.def.Name,
 		"rss_bytes", rss, "limit_bytes", pr.Limits.Memory)
 	detached := context.WithoutCancel(ctx)
@@ -125,11 +138,19 @@ func (in *instance) memoryStop(ctx context.Context, s *service, lp launched, sin
 		in.log.Error("supervisor process did not end when stopped for its memory limit; it stays owned and watched",
 			"service", s.def.Name, "error", err)
 		in.outcomeMemory(detached, s, incident, audit.ResultFailed, rss, map[string]string{"failure": "did_not_end"})
-		return false
+		if ctx.Err() == nil || !hasEnded(lp.proc) {
+			return false
+		}
+		// It has ended since, and the loop no longer watches it (module
+		// Stop, a reload): recorded here, or nobody may.
+		exit, _ = lp.proc.Result()
 	}
-	if !in.claim(s, lp.proc) {
+	stopped := err == nil      // else the failed outcome is already recorded
+	if !in.claim(s, lp.proc) { // a guard: module Stop leaves the record to this loop
 		in.log.Info("supervisor memory stop was completed by sentineld's stop", "service", s.def.Name)
-		in.outcomeMemory(detached, s, incident, audit.ResultOK, rss, nil)
+		if stopped {
+			in.outcomeMemory(detached, s, incident, audit.ResultOK, rss, nil)
+		}
 		return true
 	}
 	closeAll(sinks)
@@ -138,7 +159,9 @@ func (in *instance) memoryStop(ctx context.Context, s *service, lp launched, sin
 	in.mu.Lock()
 	s.outputLost = outErr != nil
 	in.mu.Unlock()
-	in.outcomeMemory(detached, s, incident, audit.ResultOK, rss, nil)
+	if stopped {
+		in.outcomeMemory(detached, s, incident, audit.ResultOK, rss, nil)
+	}
 	in.release(detached, s, lp.group)
 	return true
 }

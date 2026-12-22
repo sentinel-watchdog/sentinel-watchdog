@@ -23,8 +23,10 @@ ExecReload=/usr/bin/sentinelctl reload
 # Longer than daemon.shutdown_timeout (30s by default): raise both together.
 TimeoutStopSec=45s
 Restart=on-failure
-# The default KillMode=control-group: stopping sentineld also stops the
-# processes it supervises; it starts them again when it starts.
+# SIGTERM to sentineld only, which stops each program it supervises with
+# that program's stop_signal and starts it again when it starts; what is left
+# of the control group once sentineld has ended gets SIGKILL.
+KillMode=mixed
 # No RuntimeDirectory= or StateDirectory=: systemd would fix their modes and
 # owners before sentineld starts, hiding a tampered directory from the trust
 # checks sentineld makes when it creates and opens them itself.

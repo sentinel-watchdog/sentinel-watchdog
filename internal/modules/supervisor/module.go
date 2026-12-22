@@ -192,6 +192,10 @@ type service struct {
 	memSampledAt time.Time
 	memUnknown   bool
 	over         *memoryOver
+	// memoryStopping: the loop is carrying out a memory stop, its audit
+	// records and the release of the group included. over lasts longer when
+	// the stop gave up (until the process ends) and shorter when it worked.
+	memoryStopping bool
 	// While the loop waits: the next launch (phaseRestarting,
 	// phaseBlocked) and why it is blocked, or the end of the cooldown
 	// (phaseExhausted).
@@ -621,7 +625,8 @@ func (in *instance) staleRecords() []string {
 
 // Stop implements module.Configured: it ends the loops, stops the job
 // runs and the processes the module owns, in parallel so that one slow to
-// stop does not hold back the others (audit 3e-6 F6), waits for the audit
+// stop does not hold back the others (audit 3e-6 F6, D-118: nor does a
+// memory stop in progress, whose loop is waited for last), waits for the audit
 // records of memory stops, saves the state, then waits for the checks
 // still running. It never leaves a check or a process behind silently:
 // one that does not end keeps Stop waiting until ctx ends, and the daemon
@@ -639,11 +644,8 @@ func (in *instance) Stop(ctx context.Context) error {
 		}
 	}()
 	in.cancel()
+	in.waitLoops(ctx)
 	var errs []error
-	loopsEnded := waitGroup(ctx, &in.workers)
-	if !loopsEnded {
-		errs = append(errs, errors.New("supervisor: service loops did not end in time"))
-	}
 	var runsLeft, procsLeft int
 	var stops sync.WaitGroup
 	stops.Go(func() { runsLeft = in.stopRuns(ctx) })
@@ -654,6 +656,10 @@ func (in *instance) Stop(ctx context.Context) error {
 	}
 	if procsLeft > 0 {
 		errs = append(errs, fmt.Errorf("supervisor: %d processes did not end", procsLeft))
+	}
+	loopsEnded := waitGroup(ctx, &in.workers)
+	if !loopsEnded {
+		errs = append(errs, errors.New("supervisor: service loops did not end in time"))
 	}
 	// Only the loops start audit writers: while one may still run, a Wait
 	// could race its Add at zero, which sync.WaitGroup forbids (review 3e-3
@@ -674,6 +680,41 @@ func (in *instance) Stop(ctx context.Context) error {
 		return errors.New("supervisor: checks still running")
 	}
 	return nil
+}
+
+// waitLoops waits until ctx ends for the loops of services and jobs,
+// already asked to end, except those in a memory stop: such a loop ends
+// with its process, up to stop_timeout later, and would hold back the stop
+// of everything else (B-095). It waits for an operator's action first: it
+// may be stopping a process, whose stop signal must not be repeated, or
+// start a loop. Its context has ended, so it does not wait for a loop.
+func (in *instance) waitLoops(ctx context.Context) {
+	select {
+	case in.ops <- struct{}{}:
+		<-in.ops
+	case <-ctx.Done():
+		return
+	}
+	var loops []<-chan struct{}
+	in.mu.Lock()
+	for _, s := range slices.Concat(in.services, slices.Collect(maps.Values(in.retired))) {
+		if s.done != nil && !s.memoryStopping { // nil: blocked, never started
+			loops = append(loops, s.done)
+		}
+	}
+	for _, j := range slices.Concat(in.jobs, slices.Collect(maps.Values(in.retiredJobs))) {
+		if j.done != nil { // nil: idle, never started
+			loops = append(loops, j.done)
+		}
+	}
+	in.mu.Unlock()
+	for _, done := range loops {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 // waitGroup waits for wg until ctx ends. The goroutine that waits ends

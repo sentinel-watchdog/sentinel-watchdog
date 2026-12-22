@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/module"
@@ -76,9 +77,37 @@ func (in *instance) Reconfigure(ctx context.Context, next module.Configured, rt 
 	}
 	in.pruneRetiredJobsLocked()
 	jobStart, jobEnd := in.classifyJobsLocked(nx)
+	var disarmed []*jobRun
+	if !nx.processes {
+		for _, j := range jobEnd {
+			j.ending = true // a launch that completes from now on stops itself
+		}
+		disarmed = slices.Collect(maps.Values(in.runs))
+	}
 	in.mu.Unlock()
-	stuck := in.retire(ctx, retire)
-	in.endJobs(ctx, jobEnd)
+	// Together, as in Stop: a service slow to stop must not use up the time
+	// of the runs (B-095). A launch on its way when the runs were collected
+	// shows once its loop has ended.
+	var stuck []*service
+	var stops sync.WaitGroup
+	stops.Go(func() { stuck = in.retire(ctx, retire) })
+	stops.Go(func() {
+		in.endJobs(ctx, jobEnd)
+		if nx.processes {
+			return
+		}
+		var late []*jobRun
+		in.mu.Lock()
+		for _, r := range in.runs {
+			if !slices.Contains(disarmed, r) {
+				late = append(late, r)
+			}
+		}
+		in.mu.Unlock()
+		stopRunsWithin(ctx, late)
+	})
+	stops.Go(func() { stopRunsWithin(ctx, disarmed) })
+	stops.Wait()
 
 	in.mu.Lock()
 	for _, s := range stuck {
