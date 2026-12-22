@@ -289,16 +289,12 @@ func (in *instance) stopRuns(ctx context.Context) int {
 // it returns how many did not end. A job's stop_timeout may outlast ctx
 // (module Stop, a reload that disarms programs): with a deadline, a run
 // still alive killWait before it gets SIGKILL, as a process service does
-// (stopOne, D-092), and the rest of ctx shows whether that ended it. With
-// little time left the stop signal keeps all of it (audit 3e-6 F6).
+// (killContext; audit 3e-6 F6).
 func stopRunsWithin(ctx context.Context, runs []*jobRun) int {
 	for _, r := range runs {
 		r.requestStop()
 	}
-	kctx, cancel := ctx, func() {}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 2*killWait {
-		kctx, cancel = context.WithDeadline(ctx, deadline.Add(-killWait))
-	}
+	kctx, cancel := killContext(ctx)
 	defer cancel()
 	if waitRuns(kctx, runs) > 0 {
 		for _, r := range runs {

@@ -92,9 +92,15 @@ sentineld runs as **root without sandboxing**: no `CapabilityBoundingSet=`,
 `ProtectSystem=` or `NoNewPrivileges=`. The processes and jobs it supervises
 inherit every restriction of the unit, so one that suits sentineld can
 break a backup or package-upgrade job (R-002; evaluation in backlog B-048).
-Add one with a drop-in only when it suits what the host supervises. The
-default `KillMode=control-group` means stopping or restarting sentineld
-stops what it supervises; it starts those again when it starts.
+Add one with a drop-in only when it suits what the host supervises.
+
+Stopping or restarting sentineld stops what it supervises; it starts those
+again when it starts. With `KillMode=mixed` systemd sends `SIGTERM` to
+sentineld only, which stops each program with its own `stop_signal` and
+`stop_timeout`. Once sentineld has ended, systemd sends `SIGKILL` to what
+is left in the unit, such as a process that left its group. This also
+holds when sentineld itself is killed (`kill -9`, out of memory): the
+programs then end at once, without their stop signal (D-118).
 
 Changes go in drop-ins (`systemctl edit sentineld`), never in the packaged
 file. Secrets for `${VARIABLE}` references (root-only file,

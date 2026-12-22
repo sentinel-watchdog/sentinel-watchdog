@@ -449,6 +449,40 @@ sequence_service_secret() {
 	check "remove" remove_pkg
 }
 
+# H (systemd): stopping the unit signals sentineld only, which stops each
+# program with its own stop_signal (KillMode=mixed, D-118). The program goes
+# on after a SIGTERM, so one sent by systemd is seen in its log.
+sequence_stop_signal() {
+	[ "$init" = systemd ] || return 0
+	clean_host
+	step="H stop signal"
+	check "install base" install_pkg "$BASE"
+	edit_config
+	cat >"$TMP/signals.sh" <<-EOF
+		trap 'echo TERM >>$TMP/signals' TERM
+		trap 'echo INT >>$TMP/signals; sleep 1; echo ended >>$TMP/signals; exit 0' INT
+		echo ready >>$TMP/signals
+		while :; do sleep 0.2; done
+	EOF
+	cat >/etc/sentinel/supervisor/signals.yaml <<-EOF
+		version: 1
+		services:
+		  - name: lifecycle-signals
+		    command: /bin/sh
+		    args: ["$TMP/signals.sh"]
+		    stop_signal: SIGINT
+	EOF
+	check "start" svc start
+	check "started" started
+	check "the program is ready" wait_for 20 grep -qx ready "$TMP/signals"
+	check "stop" svc stop
+	check "the program got its stop signal" grep -qx INT "$TMP/signals"
+	refute "and no SIGTERM" grep -qx TERM "$TMP/signals"
+	check "and ended by itself" grep -qx ended "$TMP/signals"
+	check "within the unit's stop timeout" test "$(systemctl show -p Result --value sentineld.service)" = success
+	check "remove" remove_pkg
+}
+
 # D: unsafe paths stop the install (apk installs anyway and sentineld refuses
 # them at start); an existing group is reused, members and gid unchanged.
 sequence_preexisting() {
@@ -542,6 +576,7 @@ sequence_stopped
 sequence_running
 sequence_bad_config
 sequence_service_secret
+sequence_stop_signal
 sequence_preexisting
 sequence_purge
 sequence_custom_socket

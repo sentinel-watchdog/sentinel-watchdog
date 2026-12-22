@@ -796,27 +796,37 @@ func (in *instance) setPhase(s *service, phase string) {
 
 // stopProcesses stops every process the module owns, in parallel, each
 // with its stop signal and timeout under ctx (the executor kills the group
-// when ctx ends first). A process sentineld stops is not a failure. It
-// returns how many did not end; their records stay for the next start.
+// when ctx ends first). A process sentineld stops is not a failure. One in
+// a memory stop has had its stop signal and is only waited for. It returns
+// how many did not end; their records stay for the next start.
 func (in *instance) stopProcesses(ctx context.Context) int {
 	type owned struct {
 		s     *service
 		p     proc
 		sinks []io.Closer
+		// memoryStopping: loop is carrying out its memory stop.
+		memoryStopping bool
+		loop           <-chan struct{}
 	}
 	var all []owned
 	in.mu.Lock()
 	in.collected = true // a launch that completes from now on stops itself
 	for _, s := range slices.Concat(in.services, slices.Collect(maps.Values(in.retired))) {
 		if s.proc != nil {
-			all = append(all, owned{s, s.proc, s.sinks})
+			all = append(all, owned{s, s.proc, s.sinks, s.memoryStopping, s.done})
 			s.phase = phaseStopping
 		}
 	}
 	in.mu.Unlock()
 	results := make(chan bool, len(all))
 	for _, o := range all {
-		go func() { results <- in.stopOne(ctx, o.s, o.p, o.sinks) }()
+		go func() {
+			if o.memoryStopping {
+				results <- in.awaitMemoryStop(ctx, o.s, o.p, o.sinks, o.loop)
+				return
+			}
+			results <- in.stopOne(ctx, o.s, o.p, o.sinks)
+		}()
 	}
 	left := 0
 	for range all {
@@ -829,22 +839,10 @@ func (in *instance) stopProcesses(ctx context.Context) int {
 
 // stopOne stops p, the process of s, with its stop signal and timeout
 // under ctx, and reports whether it ended. A process sentineld stops is
-// not a failure. When the loop's memory stop ended p first (module Stop
-// gave up waiting for the loop), the end is recorded once, by whichever
-// claims it.
+// not a failure.
 func (in *instance) stopOne(ctx context.Context, s *service, p proc, sinks []io.Closer) bool {
 	pr := s.def.Process
-	// With a deadline (a reload, module Stop), the stop itself ends
-	// killWait before it: the executor sends SIGKILL then, and the rest of
-	// ctx shows whether that ended the process. One that did is stopped,
-	// not stuck (D-092); the whole stop stays within ctx, so the daemon's
-	// budget is kept. With little time left the stop keeps all of it: the
-	// stop signal gets its chance before SIGKILL. Deadlines are real time,
-	// as every context's.
-	sctx, cancel := ctx, func() {}
-	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 2*killWait {
-		sctx, cancel = context.WithDeadline(ctx, deadline.Add(-killWait))
-	}
+	sctx, cancel := killContext(ctx)
 	defer cancel()
 	exit, err := p.Stop(sctx, pr.StopSignal, pr.StopTimeout)
 	if err != nil {
@@ -879,6 +877,56 @@ func (in *instance) stopOne(ctx context.Context, s *service, p proc, sinks []io.
 	s.over = nil
 	in.mu.Unlock()
 	in.release(ctx, s, g)
+	return true
+}
+
+// killContext bounds a stop under ctx. With a deadline (a reload, module
+// Stop), the stop itself ends killWait before it: SIGKILL is sent then,
+// and the rest of ctx shows whether that ended the process. One that did
+// is stopped, not stuck (D-092); the whole stop stays within ctx, so the
+// daemon's budget is kept. With little time left the stop keeps all of
+// it: the stop signal gets its chance before SIGKILL. Deadlines are real
+// time, as every context's.
+func killContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) > 2*killWait {
+		return context.WithDeadline(ctx, deadline.Add(-killWait))
+	}
+	return ctx, func() {}
+}
+
+// awaitMemoryStop waits for the end of p, which the loop of s is stopping
+// for its memory: a second stop signal could cut its clean end short. Only
+// a p still alive at the end of killContext gets SIGKILL. The loop records
+// the end, as memory_limit, even after ctx; one that gave up on p leaves
+// it to stopOne, as any other process. It reports whether p ended.
+func (in *instance) awaitMemoryStop(ctx context.Context, s *service, p proc, sinks []io.Closer, loop <-chan struct{}) bool {
+	kctx, cancel := killContext(ctx)
+	defer cancel()
+	select {
+	case <-loop:
+	case <-kctx.Done():
+		if !hasEnded(p) { // the loop may still be writing the outcome
+			// With kctx ended, Stop sends SIGKILL at once and returns
+			// kctx's error; whether p ended is told by Done.
+			_, _ = p.Stop(kctx, syscall.SIGKILL, 0)
+		}
+	}
+	select {
+	case <-loop:
+	case <-ctx.Done():
+	}
+	select { // a loop that ended together with the deadline still counts
+	case <-loop:
+		in.mu.Lock()
+		recorded := s.proc != p
+		in.mu.Unlock()
+		return recorded || in.stopOne(ctx, s, p, sinks)
+	default:
+	}
+	if !hasEnded(p) {
+		in.log.Error("supervisor process did not end when stopped for its memory limit", "service", s.def.Name)
+		return false
+	}
 	return true
 }
 

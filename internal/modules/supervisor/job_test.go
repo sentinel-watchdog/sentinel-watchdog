@@ -567,6 +567,106 @@ func TestDisarmKillsAJobBeforeTheReloadDeadline(t *testing.T) {
 	})
 }
 
+// B-095: disarming programs stops the runs and the services together, as
+// module Stop does: neither waits for the other's end. Armed again, both
+// start.
+func TestDisarmStopsJobsAndServicesTogether(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l := &fakeLauncher{}
+		body := workerService + stubbornJob
+		in := mustConfigureProcs(t, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": body}, l)
+		r := start(t, in, "")
+		defer r.stop(t)
+		tick(time.Minute)
+		jobs, services := launchesOf(l, "job"), launchesOf(l, "--token")
+		if len(jobs) != 1 || len(services) != 1 {
+			t.Fatalf("launches: jobs %v, services %v", jobs, services)
+		}
+		job, svc := l.proc(jobs[0]), l.proc(services[0])
+		setStubborn(job)
+		setStubborn(svc)
+		disarmed := strings.Replace(jobsCentral, "processes: true", "processes: false", 1)
+		reloaded := make(chan error, 1)
+		go func() {
+			reloaded <- reconfigureTo(t, t.Context(), r, l, map[string]string{"sentinel.yaml": disarmed, "supervisor/a.yaml": body})
+		}()
+		synctest.Wait()
+		if calls := svc.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGINT, 3 * time.Second}) {
+			t.Errorf("the service's stops while both run: %+v", calls)
+		}
+		if calls := job.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGTERM, 5 * time.Minute}) {
+			t.Errorf("the job's stops while both run: %+v", calls)
+		}
+		svc.end(executor.Exit{Code: -1, Signal: "SIGINT"}, nil)
+		job.end(executor.Exit{Code: -1, Signal: "SIGTERM"}, nil)
+		if err := <-reloaded; err != nil {
+			t.Fatalf("reload: %v", err)
+		}
+		tick(2 * time.Minute)
+		if n := l.launches(); n != 2 {
+			t.Fatalf("%d launches while disarmed, want still 2", n)
+		}
+		if err := reconfigureTo(t, t.Context(), r, l, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": body}); err != nil {
+			t.Fatalf("reload, armed again: %v", err)
+		}
+		tick(time.Minute)
+		if j, s := launchesOf(l, "job"), launchesOf(l, "--token"); len(j) != 2 || len(s) != 2 {
+			t.Errorf("launches once armed again: jobs %v, services %v, want 2 each", j, s)
+		}
+	})
+}
+
+// Review of B-095 F6: a job whose launch is on its way when programs are
+// disarmed is stopped as the others: one that ignores its signal gets
+// SIGKILL before the deadline, also while a service still holds the reload.
+func TestDisarmKillsALateRunBeforeTheDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		launch := make(chan struct{})
+		l := &fakeLauncher{before: func(spec executor.Spec) {
+			if spec.Args[0] == "job" {
+				<-launch
+			}
+		}}
+		body := workerService + stubbornJob
+		in := mustConfigureProcs(t, map[string]string{"sentinel.yaml": jobsCentral, "supervisor/a.yaml": body}, l)
+		r := start(t, in, "")
+		tick(time.Minute) // the job's launch is on its way
+		svc := l.proc(launchesOf(l, "--token")[0])
+		setUnkillable(svc)
+		l.mu.Lock()
+		l.stubborn = true
+		l.mu.Unlock()
+		const budget = time.Second
+		ctx, cancel := context.WithTimeout(t.Context(), budget)
+		defer cancel()
+		disarmed := strings.Replace(jobsCentral, "processes: true", "processes: false", 1)
+		reloaded := make(chan struct{})
+		go func() {
+			_ = reconfigureTo(t, ctx, r, l, map[string]string{"sentinel.yaml": disarmed, "supervisor/a.yaml": body})
+			close(reloaded)
+		}()
+		synctest.Wait()
+		close(launch)
+		synctest.Wait()
+		jobs := launchesOf(l, "job")
+		if len(jobs) != 1 {
+			t.Fatalf("job launches %v", jobs)
+		}
+		job := l.proc(jobs[0])
+		if calls := job.stopCalls(); len(calls) != 1 || calls[0] != (stopCall{syscall.SIGTERM, 5 * time.Minute}) {
+			t.Errorf("the late run's stops: %+v", calls)
+		}
+		tick(budget - killWait)
+		if calls := job.stopCalls(); len(calls) != 2 || calls[1].sig != syscall.SIGKILL {
+			t.Errorf("the late run's stops killWait before the deadline: %+v", calls)
+		}
+		<-reloaded
+		svc.end(executor.Exit{Code: -1, Signal: "SIGKILL"}, nil)
+		synctest.Wait()
+		r.stop(t)
+	})
+}
+
 // AC7 (Q-B): an intent the audit log refuses launches nothing; the slot
 // is tried again while it is on time, then missed.
 func TestJobAuditRefused(t *testing.T) {
