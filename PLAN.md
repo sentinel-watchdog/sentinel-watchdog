@@ -259,9 +259,16 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   - [x] `on_shutdown: wait` for jobs (D-119)
 - [x] before 1.0: the low audit findings B-096, B-097, B-098, B-100,
   B-101 (D-116)
+- [x] CHANGELOG 0.5.0 and the upgrade rehearsal from v0.4.0 on Debian and
+  Rocky VMs (`task test-upgrade`); then the tag v0.5.0
 - [ ] 3e-7 the candidate v0.5.0, the code meant to become v1.0.0, run for
   14 days on two hosts, then tag v1.0.0; a code change makes a new
-  candidate and starts the count again (D-116)
+  candidate and starts the count again (D-116):
+  - Debian 13 and Rocky 9, upgraded from v0.4.0 at the start, with a
+    crashing process, a job every 5 minutes, an observed unit, an HTTP
+    check and a webhook; at least 3 reloads and 3 reboots on each host
+  - passed when sentineld never crashed, the audit log verifies, its
+    memory does not grow steadily and every event is explained
 
 ### Phase 4: Firewall module → v1.x · `todo`
 

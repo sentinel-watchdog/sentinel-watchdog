@@ -256,7 +256,7 @@ as "planned but not implemented". What is sent, when and how:
 
 ```yaml
 notifications:
-  core: [ops]                 # route of daemon_error and configuration_error
+  core: [ops]                 # route of the core's own events
   channels:
     - name: ops
       type: webhook
@@ -274,8 +274,8 @@ notifications:
 `core` and the `notifications` of module items are **routes**: a list of
 channel names, or `{channels: [...], events: [...]}` to filter event types
 (D-004). Without a route an event is only logged. `core` may name only
-configured channels and the core's event types (`configuration_error`,
-`daemon_error`).
+configured channels and the core's
+[event types](notifications.md#event-types).
 
 | Key | Default | Validation / notes |
 |---|---|---|
