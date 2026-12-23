@@ -6,8 +6,12 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-The 14 days on two hosts before v1.0.0 (Phase 3e-7) run on v0.5.0, the
-candidate for 1.0, and not on v0.4.0 (D-116).
+## [0.5.0] - 2026-12-23
+
+Preview: the candidate for 1.0 (D-116). Jobs that sentineld waits for at
+shutdown, a stop order in which no program waits for another, and the low
+findings of the audit of the privileged code. This version, and not
+v0.4.0, runs for 14 days on two hosts before v1.0.0 (Phase 3e-7).
 
 ### Added
 
@@ -22,7 +26,6 @@ candidate for 1.0, and not on v0.4.0 (D-116).
 
 - The roadmap ends at Remote: Phase 6+, the candidate Monitor module and
   their open questions are removed from PLAN and the docs (D-117).
-
 - A reload that changes nothing now reports a module that may still run
   because it did not stop: it answers `partial` and names the module;
   before, it answered ok (D-116).
@@ -879,7 +882,8 @@ Preview: the core (Phases 2a-2c) and the Supervisor's HTTP checks
   `*/2`) no longer takes part in the day-matching OR rule, as in Vixie
   cron and cronie.
 
-[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.2.0...v0.3.0
