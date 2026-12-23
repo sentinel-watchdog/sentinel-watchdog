@@ -572,10 +572,14 @@ pattern, where it is used and why.
   `flag.NewFlagSet(name, flag.ContinueOnError)`, so a bad flag returns an
   error (exit 2) instead of ending the process, and tests can parse
   ([sentinelctl](../cmd/sentinelctl/main.go)).
-- Signals as a context: `signal.NotifyContext(ctx, SIGTERM, SIGINT)` in
-  [main.go](../cmd/sentineld/main.go) returns a context cancelled by the
-  first signal. Calling its `stop` afterwards restores the default
-  behaviour, so a second signal ends the process at once.
+- One owner for the stop signals: `signal.NotifyContext` suits a program
+  where only the first signal matters. In sentineld the second one ends a
+  wait for jobs or the process, so one goroutine receives them all from
+  the start to the end of the process and cancels the context at the first
+  ([shutdown.go](../cmd/sentineld/shutdown.go)); no signal falls between
+  two registrations. To end the process it restores the default action
+  (`signal.Reset`) and sends the signal to itself, so that whoever started
+  sentineld sees which signal ended it; `os.Exit` would hide that.
 - Re-executing the test binary: `TestMain`
   ([main_test.go](../cmd/sentineld/main_test.go)) checks an environment
   variable and, when it is set, runs `run` instead of the tests. A test
@@ -658,8 +662,7 @@ pattern, where it is used and why.
   channel and gets the old generation back
   ([daemon.go](../internal/daemon/daemon.go)), so no pointer is shared
   behind a mutex ("share memory by communicating").
-- A repeating signal on a channel: `signal.NotifyContext` suits SIGTERM,
-  which happens once. SIGHUP repeats, so
+- A repeating signal on a channel: SIGHUP can come at any time, so
   [main.go](../cmd/sentineld/main.go) uses `signal.Notify(hup, SIGHUP)` on
   a channel with a buffer of one: a burst of signals during a reload
   leaves one pending.
@@ -676,9 +679,8 @@ pattern, where it is used and why.
   ends, with no goroutine waiting for it meanwhile. The socket client
   moves its connection's deadline to the past when the caller gives up,
   which interrupts a pending read or write
-  ([client.go](../internal/core/transport/client.go)), and sentineld
-  restores the default signal handling after the first SIGTERM
-  ([main.go](../cmd/sentineld/main.go)). The returned `stop` cancels it.
+  ([client.go](../internal/core/transport/client.go)). The returned `stop`
+  cancels it.
 - `sync.Once` for release: `Server.Release`
   ([server.go](../internal/core/transport/server.go)) runs the socket's
   release once, however many callers reach it (`Server.Close` and the

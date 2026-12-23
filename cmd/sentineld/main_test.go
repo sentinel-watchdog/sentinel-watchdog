@@ -35,6 +35,9 @@ func TestMain(m *testing.M) {
 	case "hungstop":
 		modules = hungStopModules
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	case "waiter":
+		modules = waiterModules
+		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 	case "slowstart", "hungstart":
 		modules = slowModules(os.Getenv(helperEnv) == "hungstart")
 		os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))

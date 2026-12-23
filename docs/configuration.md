@@ -183,6 +183,11 @@ variable: it appears as `[REDACTED]` (values shorter than 4 bytes are
 too short to mask safely). YAML type errors do not quote the offending
 value at all; the line number locates it.
 
+Names are not secrets: the name of a service, job or channel appears in the
+log, events, the audit log and, for a job waited for at a shutdown, in
+`systemctl status`, which every local user can read. Do not build one from
+a secret variable.
+
 ## Value formats
 
 | Kind | Format | Examples |
@@ -367,8 +372,8 @@ an unknown module; another module is added only once it is decided
   reload stuck there (a stalled file system or NSS lookup) answers
   `unavailable`, and the next reloads are refused until it returns. A
   SIGHUP received during start-up reloads once the start is over; a
-  reload is refused while sentineld stops and while the audit chain is
-  broken.
+  reload is refused while sentineld stops, also while it waits for jobs
+  (`on_shutdown: wait`), and while the audit chain is broken.
 - **Audited.** Every reload is recorded as `core.config_reload` with the
   digest of the old and the new configuration, before anything changes.
   `sentinelctl status` shows the running digest (`sha256:…`, over the

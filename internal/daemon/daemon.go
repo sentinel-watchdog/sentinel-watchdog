@@ -96,6 +96,8 @@ type Snapshot struct {
 	// NotifyAbandoned counts deliveries queued when a reload replaced the
 	// channels: they were not sent.
 	NotifyAbandoned uint64
+	// ShutdownWaiting names the jobs a shutdown waits for, if any.
+	ShutdownWaiting []string
 }
 
 // Daemon runs the core services and the configured modules. Start it once
@@ -134,11 +136,13 @@ type Daemon struct {
 	cancel    context.CancelFunc // ends notification delivery
 	workers   sync.WaitGroup     // forwarder, dispatchers and event logger
 
-	mu        sync.Mutex // guards mods, moduleRun.state and .unstopped, gen and stopping
-	mods      []*moduleRun
-	gen       *generation // the dispatcher receiving events
-	stopping  bool
-	abandoned atomic.Uint64 // deliveries abandoned by reloads
+	mu       sync.Mutex // guards mods, moduleRun.state and .unstopped, gen, stopping and shutdownWaiting
+	mods     []*moduleRun
+	gen      *generation // the dispatcher receiving events
+	stopping bool        // WaitForShutdown or Stop has begun
+	// shutdownWaiting names what WaitForShutdown waits for, nil otherwise.
+	shutdownWaiting []string
+	abandoned       atomic.Uint64 // deliveries abandoned by reloads
 
 	viewMu sync.RWMutex
 	view   view // replaced as a whole by a reload
@@ -494,7 +498,7 @@ func (d *Daemon) Stop(ctx context.Context) error {
 	d.mu.Lock()
 	d.stopping = true // a reload waiting for the gate gives up
 	d.mu.Unlock()
-	timeout := d.config().Daemon.ShutdownTimeout.Std()
+	timeout := d.ShutdownTimeout()
 	deadline := d.clock.Now().Add(timeout)
 	d.stopDeadline = deadline
 	reserve := timeout / 4 // for the last deliveries
@@ -667,6 +671,7 @@ func (d *Daemon) Snapshot() Snapshot {
 		s.Modules[m.name] = m.state
 	}
 	gen := d.gen
+	s.ShutdownWaiting = slices.Clone(d.shutdownWaiting)
 	d.mu.Unlock()
 	if gen != nil {
 		s.NotifyDropped, s.LogDropped = d.notifySub.Dropped(), d.logSub.Dropped()

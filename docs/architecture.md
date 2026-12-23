@@ -170,7 +170,7 @@ Planned entries have no code yet.
 | `cmd/sentinelctl` | The CLI: `version`, `validate`, then every socket command, module commands under the module's name | 2c-1 |
 | `internal/daemon` | Composition root: module registry, loading, lifecycle of the core and the modules, reload, the socket's command table | 2c-1, 2c-3b |
 | `internal/core/config` | Central file, module directories, ownership checks, `${VAR}` expansion, strict decoding, defaults, validation, redacted view | 2a |
-| `internal/core/module` | Module contract (`Module`, `Configured`, `Runtime`, `Router`, `Warner`, `Commander`, `Handler`, `Reconfigurer`, `Auditor`) and registry | 2a, 2c-1, 3a, 3b |
+| `internal/core/module` | Module contract (`Module`, `Configured`, `Runtime`, `Router`, `Warner`, `Commander`, `Handler`, `Reconfigurer`, `ShutdownWaiter`, `Auditor`) and registry | 2a, 2c-1, 3a, 3b |
 | `internal/core/clock` | Injectable clock and a fake for tests | 2a |
 | `internal/core/logging` | slog logger: text, json, journal, auto; attribute redaction | 2a (ported) |
 | `internal/core/redact` | Secret masking for headers, URLs, environment, free text | 2a (ported) |
@@ -349,7 +349,13 @@ as `daemon_error` with two fixed codes). A module that implements
 `module.Router` routes its events to channels; core events follow
 `notifications.core`.
 
-SIGTERM or SIGINT calls `Daemon.Stop`: running modules stop in reverse
+SIGTERM or SIGINT first calls `Daemon.WaitForShutdown` (D-119): a running
+module that implements `module.ShutdownWaiter` may let work end by itself
+(the supervisor: runs of jobs with `on_shutdown: wait`) while everything
+else goes on and reloads are refused. `sentineld` meanwhile asks systemd
+for time and shows the names it waits for; with nothing to wait for the
+call returns at once and nothing is sent. Then comes `Daemon.Stop`, whose
+time starts only here: running modules stop in reverse
 order, sharing `daemon.shutdown_timeout` (a quarter is kept for the last
 deliveries); each module's `Stop` gets a context that ends
 `min(share/4, 1s)` before the daemon abandons it, so its own deadline work
@@ -373,7 +379,8 @@ instead of `signal.Ignore` (so supervised programs keep the default) and
 exits 1 on `-version` if stdout cannot be written. A signal during start
 cancels it:
 the module starting gets a cancelled context and no further module
-starts. From the first signal on, a second one ends the process at once.
+starts. From the first signal on, a second one ends the process at
+once, except during a wait for jobs, which it ends.
 
 Module calls are isolated (D-075): each `Start` and `Stop` runs in its
 own goroutine with a recovered panic and a time limit. A failure, a panic

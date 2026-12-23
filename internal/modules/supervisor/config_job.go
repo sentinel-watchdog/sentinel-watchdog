@@ -24,6 +24,8 @@ const (
 	concurrencyReplace = "replace"  // a slot stops the active runs, then launches
 	missedSkip         = "skip"     // a missed slot is not run (D-018)
 	missedRunOnce      = "run_once" // the latest missed slot runs once
+	shutdownStop       = "stop"     // sentineld's shutdown stops an active run
+	shutdownWait       = "wait"     // the shutdown waits for an active run to end (D-119)
 )
 
 // Job is a validated job definition, defaults applied: a program run on a
@@ -41,6 +43,7 @@ type Job struct {
 	Timeout     time.Duration
 	Concurrency string // concurrencyForbid, concurrencyAllow or concurrencyReplace
 	Missed      string // missedSkip or missedRunOnce
+	OnShutdown  string // shutdownStop or shutdownWait
 	Route       config.Route
 	// Disabled is `enabled: false`: the job is validated, never scheduled.
 	Disabled bool
@@ -57,6 +60,7 @@ type jobYAML struct {
 	Timeout           *config.Duration `yaml:"timeout"`
 	ConcurrencyPolicy *string          `yaml:"concurrency_policy"`
 	MissedRuns        *string          `yaml:"missed_runs"`
+	OnShutdown        *string          `yaml:"on_shutdown"`
 	Notifications     config.Route     `yaml:"notifications"`
 	Enabled           *bool            `yaml:"enabled"`
 	Program           programYAML      `yaml:",inline"`
@@ -99,7 +103,7 @@ func (p *parsed) parseJob(f config.Section, path string, item config.Section, ch
 			p.addf(item, item.KeyLine(r.key), path+"."+r.key, "%s", r.why)
 		}
 	}
-	j := Job{Name: name, Timeout: defaultJobTimeout, Concurrency: concurrencyForbid, Missed: missedSkip,
+	j := Job{Name: name, Timeout: defaultJobTimeout, Concurrency: concurrencyForbid, Missed: missedSkip, OnShutdown: shutdownStop,
 		Route: y.Notifications, Disabled: y.Enabled != nil && !*y.Enabled}
 	j.Schedule, j.Expr = p.schedule(item, bad, path, y.Schedule)
 	if item.Has("timezone") && !bad[item.KeyLine("timezone")] {
@@ -110,6 +114,8 @@ func (p *parsed) parseJob(f config.Section, path string, item config.Section, ch
 		concurrencyForbid, concurrencyAllow, concurrencyReplace)
 	j.Missed = p.policyName(item, bad, path, "missed_runs", y.MissedRuns, missedSkip,
 		missedSkip, missedRunOnce)
+	j.OnShutdown = p.policyName(item, bad, path, "on_shutdown", y.OnShutdown, shutdownStop,
+		shutdownStop, shutdownWait)
 	j.Program = p.programSpec(item, bad, path, y.Program, "a job")
 	p.route(f, item, path, y.Notifications, channels, jobEventTypes)
 	return j, len(p.problems) == before

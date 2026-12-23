@@ -8,6 +8,7 @@ jobs:
     timeout: 2h
     concurrency_policy: forbid
     missed_runs: run_once
+    on_shutdown: wait
     command: /bin/sh
     args: [-c, "exit 0"]
     user: "65534"
@@ -30,6 +31,7 @@ jobs:
     group: "65534"
     concurrency_policy: allow
     missed_runs: skip
+    on_shutdown: stop
     output: discard
     notifications: [ops]
   - name: refresh-cache

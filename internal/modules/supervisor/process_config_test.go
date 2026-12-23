@@ -107,6 +107,7 @@ func TestProcessProblems(t *testing.T) {
 		{"startup grace", "{name: a, command: /bin/sh, startup_grace: 1h}", "must be between 0s and 10m0s"},
 		{"failure_policy", "{name: a, command: /bin/sh, failure_policy: {consecutive_failures: 2}}", "every exit of a process is a failure"},
 		{"check_interval", "{name: a, command: /bin/sh, check_interval: 10s}", "check_interval is for checked services"},
+		{"on_shutdown", "{name: a, command: /bin/sh, on_shutdown: wait}", "on_shutdown is for jobs: a process service runs until it is stopped"},
 		{"recovery not a mapping", "{name: a, command: /bin/sh, recovery: 3}", "recovery must be a mapping"},
 		{"recovery action", "{name: a, command: /bin/sh, recovery: {action: notify}}", "action must be restart"},
 		{"recovery unknown key", "{name: a, command: /bin/sh, recovery: {retries: 3}}", "unknown field"},

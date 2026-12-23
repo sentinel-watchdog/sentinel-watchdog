@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParse(t *testing.T) {
@@ -101,6 +102,12 @@ func TestStatus(t *testing.T) {
 				t.Errorf("Status(%q) = %q, want %q", tt.text, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestExtendTimeout(t *testing.T) {
+	if got, want := ExtendTimeout(90*time.Second), "EXTEND_TIMEOUT_USEC=90000000"; got != want {
+		t.Errorf("ExtendTimeout(90s) = %q, want %q", got, want)
 	}
 }
 

@@ -75,6 +75,10 @@ func (d *Daemon) Reload(ctx context.Context, by audit.Actor) (api.ReloadResult, 
 	if d.opts.Load == nil {
 		return api.ReloadResult{}, &api.Error{Code: api.CodeUnsupported, Message: "this daemon cannot reload its configuration"}
 	}
+	// Before the gate: a reload in progress may hold it for its whole budget.
+	if d.isStopping() {
+		return api.ReloadResult{}, errNotReady()
+	}
 	// One limit, on two clocks: the context bounds the waits only a
 	// context can end (the gate, the preparation); module calls, which may
 	// ignore cancellation, are timed on d.clock against deadline. The limit
@@ -94,7 +98,7 @@ func (d *Daemon) Reload(ctx context.Context, by audit.Actor) (api.ReloadResult, 
 	ready := d.started && d.bus != nil && !d.stopping
 	d.mu.Unlock()
 	if !ready {
-		return api.ReloadResult{}, &api.Error{Code: api.CodeUnavailable, Message: "sentineld is starting or stopping"}
+		return api.ReloadResult{}, errNotReady()
 	}
 
 	old := d.config()
@@ -127,10 +131,7 @@ func (d *Daemon) Reload(ctx context.Context, by audit.Actor) (api.ReloadResult, 
 
 	// A Stop that gave up waiting for this reload may have ended the
 	// services meanwhile: change nothing then.
-	d.mu.Lock()
-	stopping := d.stopping
-	d.mu.Unlock()
-	if stopping || ctx.Err() != nil {
+	if d.isStopping() || ctx.Err() != nil {
 		d.outcome(ctx, by, correlation, audit.ResultFailed, map[string]string{"reason": "interrupted", "old_digest": old.Digest})
 		return result, &api.Error{Code: api.CodeUnavailable, Message: "the reload was interrupted (shutdown or time limit); nothing changed"}
 	}
@@ -164,6 +165,11 @@ func (d *Daemon) Reload(ctx context.Context, by audit.Actor) (api.ReloadResult, 
 		"reconfigured", result.Reconfigured, "started", result.Started,
 		"stopped", result.Stopped, "failed", result.Failed, "warnings", result.Warnings)
 	return result, nil
+}
+
+// errNotReady refuses a reload while sentineld starts or stops.
+func errNotReady() *api.Error {
+	return &api.Error{Code: api.CodeUnavailable, Message: "sentineld is starting or stopping"}
 }
 
 // prepare loads and checks the new configuration and builds what a reload
@@ -421,6 +427,11 @@ func (d *Daemon) apply(ctx context.Context, old *config.Config, p plan, deadline
 			if r = d.restart(ctx, r, p.instances[r.name].Module, within(old.Daemon.ShutdownTimeout.Std()), result); r == nil {
 				continue
 			}
+		}
+		if d.isStopping() { // a shutdown began meanwhile
+			result.Failed = append(result.Failed, r.name)
+			result.Warnings = append(result.Warnings, "reload interrupted: module "+r.name+" not started")
+			continue
 		}
 		d.start(ctx, r, p.cfg, func() time.Duration { return within(p.cfg.Daemon.ShutdownTimeout.Std()) })
 		if d.moduleState(r) != ModuleRunning {

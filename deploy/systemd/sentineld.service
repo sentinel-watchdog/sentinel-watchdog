@@ -21,6 +21,7 @@ NotifyAccess=main
 ExecStart=/usr/bin/sentineld -config /etc/sentinel/sentinel.yaml
 ExecReload=/usr/bin/sentinelctl reload
 # Longer than daemon.shutdown_timeout (30s by default): raise both together.
+# While it waits for a job with on_shutdown: wait, sentineld asks for more.
 TimeoutStopSec=45s
 Restart=on-failure
 # SIGTERM to sentineld only, which stops each program it supervises with

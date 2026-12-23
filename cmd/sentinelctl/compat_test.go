@@ -107,6 +107,7 @@ func TestCompatRenderIgnoresUnknownMembers(t *testing.T) {
 	// Sample files named after a variant or a shared result type, not a command.
 	commands["supervisor.action"] = api.SupervisorDisable
 	commands["core.status-ignored"], commands["core.status-broken"] = api.CoreStatus, api.CoreStatus
+	commands["core.status-stopping"] = api.CoreStatus
 	commands["core.audit-broken"], commands["core.reload-variants"] = api.CoreAudit, api.CoreReload
 	daemon, err := filepath.Glob("../../internal/daemon/testdata/compat/results/*.json")
 	if err != nil {

@@ -80,6 +80,14 @@ type testModule struct {
 	// handle answers the module's commands; nil answers every command
 	// with the command's name.
 	handle func(ctx context.Context, command string, args jsontext.Value) (any, *api.Error)
+	// wait is what a shutdown waits for in the module; nil: nothing.
+	wait func(ctx context.Context, waiting func(names []string))
+}
+
+func (m *testModule) WaitForShutdown(ctx context.Context, waiting func(names []string)) {
+	if m.wait != nil {
+		m.wait(ctx, waiting)
+	}
 }
 
 func (m *testModule) Start(ctx context.Context, rt module.Runtime) error {

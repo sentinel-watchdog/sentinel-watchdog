@@ -73,6 +73,8 @@ func TestJobProblems(t *testing.T) {
 		{"timeout too long", "{name: a, schedule: \"@daily\", timeout: 25h, command: /bin/sh}", "must be between 1s and 24h0m0s"},
 		{"bad policy", "{name: a, schedule: \"@daily\", concurrency_policy: queue, command: /bin/sh}", "jobs[0].concurrency_policy: line 3: concurrency_policy must be one of forbid, allow, replace"},
 		{"bad missed", "{name: a, schedule: \"@daily\", missed_runs: all, command: /bin/sh}", "jobs[0].missed_runs: line 3: missed_runs must be one of skip, run_once"},
+		{"bad on_shutdown", "{name: a, schedule: \"@daily\", on_shutdown: later, command: /bin/sh}", "jobs[0].on_shutdown: line 3: on_shutdown must be one of stop, wait"},
+		{"null on_shutdown", "{name: a, schedule: \"@daily\", on_shutdown: null, command: /bin/sh}", "jobs[0].on_shutdown: line 3: on_shutdown must be one of stop, wait"},
 		{"other type", "{name: a, type: process, schedule: \"@daily\", command: /bin/sh}", "jobs[0].type: line 3: a job's type is cron"},
 		{"recovery", "{name: a, schedule: \"@daily\", command: /bin/sh, recovery: {max_attempts: 2}}", "jobs[0].recovery: line 3: jobs are not restarted"},
 		{"failure_policy", "{name: a, schedule: \"@daily\", command: /bin/sh, failure_policy: {consecutive_failures: 2}}", "jobs[0].failure_policy"},
@@ -98,6 +100,30 @@ func TestJobProblems(t *testing.T) {
 				t.Errorf("no line in %v", err)
 			}
 		})
+	}
+}
+
+// What a shutdown does with a job's active run: it is stopped unless the
+// job says wait (D-119).
+func TestJobOnShutdown(t *testing.T) {
+	for key, want := range map[string]string{"": "stop", ", on_shutdown: stop": "stop", ", on_shutdown: wait": "wait"} {
+		in := configureJobs(t, jobFile(jobDef("a", "@daily", "a", key)), &fakeLauncher{})
+		if got := in.jobByName["a"].def.OnShutdown; got != want {
+			t.Errorf("%q: on_shutdown %q, want %q", key, got, want)
+		}
+	}
+}
+
+// The digest does not hold on_shutdown: neither an upgrade nor a change of
+// the key starts the job from now, which would lose a slot. The literal is
+// the digest v0.4.0 gives this job.
+func TestJobDigestWithoutOnShutdown(t *testing.T) {
+	const v040 = "sha256:a9c060fe7d528449c515c22570014d94ad013f84f6b4a850af4318642fd3a346"
+	for _, key := range []string{"", ", on_shutdown: wait"} {
+		in := configureJobs(t, "version: 1\njobs:\n  - {name: tick, schedule: \"* * * * *\", command: /bin/sh, timeout: 2h"+key+"}\n", &fakeLauncher{})
+		if got := in.jobs[0].digest; got != v040 {
+			t.Errorf("%q: digest %s, want %s", key, got, v040)
+		}
 	}
 }
 

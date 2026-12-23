@@ -22,6 +22,7 @@ jobs:
     timeout: 2h                            # default 1h, 1s to 24h; then stop_signal, SIGKILL after stop_timeout
     concurrency_policy: forbid             # default: a slot while a run is active is skipped; or allow, replace
     missed_runs: run_once                  # after a downtime the latest slot runs once; default skip: not run
+    on_shutdown: wait                      # sentineld stops or restarts only after the run has ended; default stop: the run is stopped
     command: /opt/backup/bin/backup        # absolute; never looked up in $PATH
     args: [--target, /srv/backup]
     user: backup                           # or a number, then group is required

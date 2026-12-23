@@ -328,9 +328,9 @@ func (in *instance) stopAndWait(ctx context.Context, runs []*jobRun) {
 	var bound time.Duration
 	for _, r := range runs {
 		r.requestStopFor(failureReplaced)
-		bound = max(bound, r.def.Program.StopTimeout)
+		bound = max(bound, stopAllowance(r))
 	}
-	timer := in.rt.Clock.NewTimer(bound + 2*killWait + cleanupTimeout + replaceSlack)
+	timer := in.rt.Clock.NewTimer(bound)
 	defer timer.Stop()
 	for _, r := range runs {
 		select {

@@ -9,6 +9,15 @@ uses [Semantic Versioning](https://semver.org/).
 The 14 days on two hosts before v1.0.0 (Phase 3e-7) run on v0.5.0, the
 candidate for 1.0, and not on v0.4.0 (D-116).
 
+### Added
+
+- `on_shutdown: wait` for jobs: a stop, restart or upgrade of sentineld
+  lets the job's active run end, at most for its `timeout`, before it
+  stops. Meanwhile everything else goes on, `sentinelctl status`
+  (`shutdown_waiting` in JSON) and `systemctl status` name the job, and
+  systemd is asked for the time. A second signal ends the wait. The
+  default is `stop`, as before (D-119).
+
 ### Changed
 
 - The roadmap ends at Remote: Phase 6+, the candidate Monitor module and

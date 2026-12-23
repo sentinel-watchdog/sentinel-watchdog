@@ -155,6 +155,9 @@ func render(w io.Writer, cmd api.Command, result jsontext.Value) error {
 		}
 		fmt.Fprintf(tw, "sentineld %s, up %s (since %s)\n\n", printable(st.Version),
 			time.Duration(st.UptimeSeconds)*time.Second, st.StartedAt.Format(time.RFC3339))
+		if len(st.ShutdownWaiting) > 0 {
+			fmt.Fprintf(tw, "stopping: waits for %s to end\n\n", printable(strings.Join(st.ShutdownWaiting, ", ")))
+		}
 		modulesTable(tw, st.Modules)
 		fmt.Fprintln(tw, "\nCHANNEL\tDELIVERED\tFAILED\tDROPPED\tSUPPRESSED\tSUPPRESSED LOST")
 		for _, c := range st.Channels {

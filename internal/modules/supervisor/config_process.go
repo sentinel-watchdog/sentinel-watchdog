@@ -177,6 +177,7 @@ type (
 		FailurePolicy any   `yaml:"failure_policy"`
 		CheckInterval any   `yaml:"check_interval"`
 		Timeout       any   `yaml:"timeout"`
+		OnShutdown    any   `yaml:"on_shutdown"`
 		Recovery      any   `yaml:"recovery"`
 		Limits        any   `yaml:"limits"`
 		Enabled       *bool `yaml:"enabled"`
@@ -210,6 +211,7 @@ var refusedProcessKeys = []struct{ key, why string }{
 	{"failure_policy", "failure_policy is for checked services: every exit of a process is a failure (D-012)"},
 	{"check_interval", "check_interval is for checked services: a process is watched, not polled"},
 	{"timeout", "timeout is for checked services; a process has stop_timeout and startup_grace"},
+	{"on_shutdown", "on_shutdown is for jobs: a process service runs until it is stopped"},
 }
 
 // parseProcess decodes and checks a process service. Problems name keys

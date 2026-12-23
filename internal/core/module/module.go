@@ -9,7 +9,8 @@
 // The contract grows with the phases that need it: a module receives its
 // runtime services at Start (Phase 2c) and adds control-socket commands
 // (Commander, Handler; Phase 3a) and may take a new configuration in place
-// (Reconfigurer; Phase 3b); status is added when it has a consumer
+// (Reconfigurer; Phase 3b) and may ask a shutdown to wait (ShutdownWaiter;
+// Phase 3e); status is added when it has a consumer
 // (R-022).
 package module
 
@@ -131,6 +132,24 @@ type Auditor interface {
 // a Stop that failed (D-078 (3)).
 type Reconfigurer interface {
 	Reconfigure(ctx context.Context, next Configured, rt Runtime) error
+}
+
+// ShutdownWaiter is implemented by a running instance that may have work a
+// shutdown of sentineld must let end by itself (D-119). The variation it
+// isolates: the supervisor's jobs with on_shutdown: wait versus modules
+// that stop as soon as they are asked to.
+//
+// The daemon calls WaitForShutdown at most once, before Stop and outside
+// its budget: whatever it waits for bounds itself. The module begins
+// nothing new of the kind it waits for and goes on with the rest of its
+// work. It calls waiting with the names of what it waits for, from its own
+// goroutine, each time they change and never with none; it returns when
+// nothing is left, or as soon as ctx ends (an operator ended the wait).
+// With nothing to wait for it returns at once and changes nothing. Handle
+// and Reconfigure may run beside it, and so may Stop, when a reload in
+// progress stops the module: a reload does not wait.
+type ShutdownWaiter interface {
+	WaitForShutdown(ctx context.Context, waiting func(names []string))
 }
 
 // ErrRestart is returned by Reconfigure, before it changes anything, when
