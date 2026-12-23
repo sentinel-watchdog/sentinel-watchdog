@@ -138,5 +138,12 @@ func Status(text string) string {
 	return "STATUS=" + text
 }
 
+// ExtendTimeout returns an EXTEND_TIMEOUT_USEC= assignment: while the unit
+// starts or stops, systemd waits at least d from its receipt before it gives
+// up, whatever TimeoutStopSec= says (D-119).
+func ExtendTimeout(d time.Duration) string {
+	return fmt.Sprintf("EXTEND_TIMEOUT_USEC=%d", d.Microseconds())
+}
+
 // isControl reports ASCII control characters, NUL and newline included.
 func isControl(r rune) bool { return r < 0x20 || r == 0x7f }

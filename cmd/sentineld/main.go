@@ -1,6 +1,7 @@
 // Command sentineld is the Sentinel Watchdog daemon. It loads the central
 // configuration, starts the core services and the enabled modules, and
-// runs until SIGTERM or SIGINT. SIGHUP reloads the configuration, as
+// runs until SIGTERM or SIGINT; then it waits for the jobs with
+// on_shutdown: wait and stops (D-119). SIGHUP reloads the configuration, as
 // `sentinelctl reload` does. Under systemd (Type=notify) it reports when
 // it is ready and when it stops (D-079).
 //
@@ -22,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/audit"
+	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/clock"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/logging"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/module"
@@ -29,6 +31,7 @@ import (
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/platform/journald"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/platform/sdnotify"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/version"
+	"github.com/sentinel-watchdog/sentinel-watchdog/pkg/api"
 )
 
 // Exit codes.
@@ -98,16 +101,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
+	// ctx ends at the first SIGTERM or SIGINT; stopSignals says what the
+	// next ones do.
+	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	stops := make(chan os.Signal, 2)
+	signal.Notify(stops, syscall.SIGTERM, syscall.SIGINT)
+	signals := &stopSignals{}
+	var asked time.Time // when the first one came; read once ctx has ended
+	go signals.handle(stops, func() { asked = time.Now(); stop() }, killSelf)
+	defer func() { signal.Stop(stops); close(stops) }() // Stop first: nothing is sent on stops after it
 	// SIGHUP before Start would otherwise end the process. One pending
 	// signal is enough: bursts coalesce into one reload.
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
-	defer signal.Stop(hup)
-	// From the first signal on, a second SIGTERM or SIGINT ends the process
-	// at once, even while modules are still starting.
-	context.AfterFunc(ctx, stop)
+	defer func() { signal.Stop(hup); close(hup) }()
 	cfg, mods, err := daemon.Load(reg, *configFile)
 	if err != nil {
 		_ = config.WriteDiagnostics(stderr, cfg, err) // stderr is all we have
@@ -155,18 +163,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		notify(logger, systemd, sdnotify.Ready, sdnotify.Status(readyStatus(d.Snapshot())))
 	}
 	// A SIGHUP received during start-up is pending: it reloads now, once
-	// Start has returned, so it never runs beside the start (D-078).
-	for done := false; !done; {
-		select {
-		case <-ctx.Done():
-			done = true
-		case <-hup:
-			// A stop signal cancels a reload in progress.
-			if _, apiErr := d.Reload(ctx, audit.Actor{Kind: audit.ActorSignal}); apiErr != nil {
-				logger.Error("reload on SIGHUP failed", "code", apiErr.Code, "error", apiErr.Message)
-			}
-		}
-	}
+	// Start has returned, so it never runs beside the start (D-078). In its
+	// own goroutine: a slow reload must not hold back a stop.
+	go reloadOnHangup(ctx, hup, logger, func(ctx context.Context) *api.Error {
+		_, apiErr := d.Reload(ctx, audit.Actor{Kind: audit.ActorSignal})
+		return apiErr
+	})
+	<-ctx.Done()
+	shutdownWait{clock: clock.Real(), logger: logger, signals: signals, budget: d.ShutdownTimeout, asked: asked,
+		send: func(states ...string) error { return systemd.Notify(context.Background(), states...) },
+	}.run(d.WaitForShutdown)
 	logger.Info("stopping")
 	notify(logger, systemd, sdnotify.Stopping, sdnotify.Status("stopping"))
 	err = d.Stop(context.Background())

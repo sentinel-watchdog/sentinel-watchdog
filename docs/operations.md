@@ -100,7 +100,9 @@ sentineld only, which stops each program with its own `stop_signal` and
 `stop_timeout`. Once sentineld has ended, systemd sends `SIGKILL` to what
 is left in the unit, such as a process that left its group. This also
 holds when sentineld itself is killed (`kill -9`, out of memory): the
-programs then end at once, without their stop signal (D-118).
+programs then end at once, without their stop signal (D-118). A stop can
+take longer when a job asks for it ([next
+section](#a-stop-that-waits-for-jobs)).
 
 Changes go in drop-ins (`systemctl edit sentineld`), never in the packaged
 file. Secrets for `${VARIABLE}` references (root-only file,
@@ -131,6 +133,7 @@ With `Type=notify` sentineld tells systemd (sd_notify, D-079):
 | start complete: socket serving, every module started or reported failed | `READY=1` and a status line (`ready: N modules running`, or `ready, degraded: F of N modules not running`) |
 | a signal arrived during the start (remaining modules skipped) | no `READY=1` |
 | shutdown begins | `STOPPING=1` |
+| the shutdown waits for jobs | `STATUS=` with their names, again when they change, and `EXTEND_TIMEOUT_USEC=` (`daemon.shutdown_timeout` + 60 s) at once, every 20 s and when the wait ends |
 | reload | nothing; `ExecReload` waits for the answer instead |
 
 `systemctl start sentineld` therefore returns once the control socket
@@ -149,6 +152,51 @@ and goes on. sd_notify is implemented for Linux only.
 the calling user, and exits non-zero when the new configuration is
 rejected, so `systemctl reload` reports the failure.
 
+### A stop that waits for jobs
+
+While a job with `on_shutdown: wait` runs, a stop or restart of sentineld
+lasts until that run has ended ([what goes on
+meanwhile](supervisor.md#shutdown), D-119). `systemctl stop` and `restart`
+do not return before, and neither does a package upgrade or removal, which
+restarts or stops sentineld. `systemctl status sentineld` shows
+`deactivating` and a line such as:
+
+```text
+Status: "waiting for 1 job to end before stopping: backup"
+```
+
+- **`TimeoutStopSec=` needs no change**: sentineld asks systemd for more
+  time as long as it waits. If systemd takes none of the requests for 40 s
+  (10 s after the stop signal when it never took one), sentineld logs it and
+  ends the wait, so that a normal stop still fits. For the second case keep
+  `TimeoutStopSec=` 15 s longer than `daemon.shutdown_timeout`, as in the
+  defaults.
+- **To end the wait**, send a second signal once the status or the log
+  names the job (before that it ends sentineld at once, as any second
+  signal): the jobs are stopped with their
+  `stop_signal`, within `daemon.shutdown_timeout`. `systemctl stop` does
+  not send one while a stop is in progress:
+
+  ```sh
+  systemctl kill --kill-who=main sentineld
+  ```
+
+  Send it once: a third one ends sentineld at once, and its programs with
+  it.
+- **Reboot and power-off** wait too, but systemd forces them after 30
+  minutes (`JobTimeoutSec=` of `reboot.target` and `poweroff.target`). A
+  run cut there is reported `abandoned` at the next start.
+- **Alerts during a reboot.** The checks go on while systemd stops the other
+  units, so a service that is down only because the host is stopping can
+  be reported, and restarted if its recovery says so.
+- **Units a job needs** (a database, a mount) must stop after sentineld:
+
+  ```ini
+  # /etc/systemd/system/sentineld.service.d/jobs.conf
+  [Unit]
+  After=postgresql.service
+  ```
+
 ## Run under OpenRC
 
 The APK installs `/etc/init.d/sentineld`
@@ -163,7 +211,9 @@ at most 5 times a minute, its output in syslog (`logger -t sentineld`).
   audited, non-zero when the new configuration is rejected.
 - `stop` waits up to 45 s after SIGTERM, longer than
   `daemon.shutdown_timeout`; raise `retry` in a copy of the script if you
-  raise that.
+  raise that. OpenRC cannot be asked for more time: with a job that has
+  `on_shutdown: wait`, `retry` must also cover the job's `timeout`, or
+  sentineld is killed during the wait and the run reported `abandoned`.
 - `/etc/conf.d/sentineld` (root, `0600`, yours): export secrets for
   `${VARIABLE}` references there, and set `sentinel_socket=<path>` when
   `daemon.socket` is not the default (readiness and `reload` use it).
@@ -179,8 +229,8 @@ stop, and every later start fails with `bind: Address in use`.
 
 | Signal | Effect |
 |---|---|
-| `SIGTERM`, `SIGINT` | clean stop within `daemon.shutdown_timeout`; during start, cancels it; a second signal ends the process at once |
-| `SIGHUP` | reload, as `sentinelctl reload` (a burst counts as one); the result is only logged |
+| `SIGTERM`, `SIGINT` | clean stop within `daemon.shutdown_timeout`; during start, cancels it; a second signal ends the process at once, or, while the stop [waits for jobs](#a-stop-that-waits-for-jobs), only the wait |
+| `SIGHUP` | reload, as `sentinelctl reload` (a burst counts as one); the result is only logged; ignored while sentineld stops |
 
 | Exit | `sentineld` | `sentinelctl` |
 |---|---|---|

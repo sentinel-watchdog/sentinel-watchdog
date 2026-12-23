@@ -252,11 +252,11 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   - [x] 3e-6e gosec with every rule, threat model for the release chain,
     docs pass, CHANGELOG 0.4.0, upgrade rehearsal from v0.3.1 on Debian
     and Rocky VMs (`task test-upgrade`, D-115); then the tag v0.4.0
-- [ ] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that
+- [x] before 1.0, after 3e-6e (maintainer 2026-12-11, D-113): jobs that
   sentineld waits for at shutdown (B-095, its own plan), two PRs:
   - [x] stop order: `KillMode=mixed`, a memory stop does not hold back the
     shutdown, `processes: false` stops runs and services together (D-118)
-  - [ ] `on_shutdown: wait` for jobs
+  - [x] `on_shutdown: wait` for jobs (D-119)
 - [x] before 1.0: the low audit findings B-096, B-097, B-098, B-100,
   B-101 (D-116)
 - [ ] 3e-7 the candidate v0.5.0, the code meant to become v1.0.0, run for

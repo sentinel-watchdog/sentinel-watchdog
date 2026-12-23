@@ -367,7 +367,9 @@ as sentineld has ended, also after a crash: with `SIGKILL`, without the
 programs' `stop_signal`.
 
 At shutdown, and on a reload to `processes: false`, job runs and process
-services are stopped at the same time, each with its `stop_signal`. A
+services are stopped at the same time, each with its `stop_signal`; a
+shutdown first waits for the jobs that ask for it
+([Shutdown](#shutdown)). A
 service already being stopped for its memory limit does not hold back the
 others and gets no second stop signal. Under systemd, `systemctl stop`
 signals sentineld only (`KillMode=mixed` in the packaged unit, D-118); in
@@ -631,6 +633,7 @@ jobs:
     output: log
     stop_signal: SIGTERM
     stop_timeout: 30s
+    on_shutdown: wait                 # default stop
     notifications: {channels: [ops], events: [job_failed, job_timeout]}
 ```
 
@@ -642,6 +645,7 @@ jobs:
 | `timeout` | `1h` | 1s to 24h: then the run is stopped with `stop_signal`, `SIGKILL` after `stop_timeout` |
 | `concurrency_policy` | `forbid` | what a slot does while a run of the job is not over: `forbid`, `allow` or `replace` |
 | `missed_runs` | `skip` | what happens to slots more than a minute late: `skip` or `run_once` |
+| `on_shutdown` | `stop` | what sentineld's shutdown does with a run that is not over: `stop` it, or `wait` for its end ([Shutdown](#shutdown)) |
 | `command` … `stop_timeout` | as for [process services](#process-services) | the same keys, rules, defaults and trust checks |
 | `notifications` | none | events `job_succeeded`, `job_failed`, `job_timeout` |
 | `enabled` | `true` | `false`: validated, never scheduled |
@@ -759,7 +763,8 @@ its definition lets its runs finish (or time out) under the definition
 they started with; a changed job schedules from its next slot.
 sentineld's shutdown and `processes: false` stop them (`canceled`) with
 their `stop_signal`; one still alive just before the deadline gets
-`SIGKILL` ([How it runs](#how-it-runs)).
+`SIGKILL` ([How it runs](#how-it-runs)). A shutdown can wait for them
+instead ([Shutdown](#shutdown)).
 
 Each run's process group is recorded with the run. After a crash,
 sentineld kills what is left of a recorded run at the next start and
@@ -770,6 +775,47 @@ the job's slots and at the next start, and logs the skips once per
 streak. The residuals of process services apply ([How it
 runs](#how-it-runs)): a descendant that left its group, or one launched
 just before a crash that kept the group from being saved, escapes.
+
+### Shutdown
+
+With `on_shutdown: wait`, sentineld asked to stop or restart (also by a
+package upgrade or a reboot) first lets the job's active runs end by
+themselves (D-119). Meanwhile:
+
+- services, checks, the other runs and the control socket go on; only
+  `reload` is refused, and a `SIGHUP` is ignored;
+- no job starts a new run; a slot that passes follows `missed_runs` at the
+  next start;
+- `sentinelctl status`, the log and, under systemd, `systemctl status`
+  name the jobs waited for.
+
+When the last of those runs has ended, the normal shutdown follows with
+its whole `daemon.shutdown_timeout`, and stops the services and the other
+runs.
+
+- **How long.** The wait has no limit but the job's `timeout`: give the job
+  one you can accept as the length of a stop. A second `SIGTERM` or
+  `SIGINT` ends the wait and the runs are stopped (`canceled`); a third one
+  ends sentineld at once ([how to send
+  it](operations.md#a-stop-that-waits-for-jobs)).
+- **Not a reload.** A reload to `processes: false`, or one that stops or
+  restarts the module, stops the runs without waiting.
+- **Which runs.** A run keeps the `on_shutdown` it was launched with; a
+  change applies from the next run, and does not make it a new job (it is
+  not part of the definition).
+- **Services the job needs.** At a reboot, systemd stops the other units of
+  the host while sentineld waits. A job that uses a database needs
+  sentineld to stop before it: `After=postgresql.service` in a drop-in of
+  the unit ([operations](operations.md#a-stop-that-waits-for-jobs)).
+- **Never the job that upgrades sentineld.** The package restarts sentineld
+  and waits for it, while sentineld waits for the job: both stand still
+  until the job's `timeout`. Leave such a job on `stop`.
+- **Killed anyway.** When sentineld itself is killed during the wait, its
+  runs end with it and are reported `abandoned` at the next start.
+- **Before a downgrade** to v0.4.0 or older, remove the key: those releases
+  refuse a file that has it.
+
+A process service has no such key: it runs until it is stopped.
 
 ## Commands
 
@@ -1200,7 +1246,7 @@ it was failed, its incident is then closed without a `service_recovered`.
 | HTTP | the URL, the request keys, TLS, `address`, `timeout` and the failure policy; `check_interval` and `notifications` are not part of it |
 | systemd | its unit, `timeout`, `transition_grace` and the failure policy |
 | process | every key except `notifications`, `recovery`, `limits` and `enabled` |
-| job | the program keys, `schedule`, `timezone`, `timeout`, `concurrency_policy` and `missed_runs` |
+| job | the program keys, `schedule`, `timezone`, `timeout`, `concurrency_policy` and `missed_runs`; `on_shutdown` is not part of it |
 
 For each job the file keeps its watermark (every slot at or before it is
 consumed), its counters and last result, and every run that is not over,

@@ -483,6 +483,65 @@ sequence_stop_signal() {
 	check "remove" remove_pkg
 }
 
+# I (systemd): a restart waits for a job with on_shutdown: wait beyond the
+# unit's TimeoutStopSec= and beyond the first time sentineld asks systemd for
+# (shutdown_timeout + 60 s, here 65 s), so the renewals are needed too;
+# meanwhile systemctl status names the job. A second signal ends the wait
+# (D-119). The job starts at a full minute: the sequence takes 2 to 4 minutes.
+sequence_shutdown_wait() {
+	[ "$init" = systemd ] || return 0
+	clean_host
+	step="I shutdown wait"
+	check "install base" install_pkg "$BASE"
+	edit_config
+	sed -i 's/^daemon:$/&\n  shutdown_timeout: 5s/' "$CONFIG"
+	cat >"$TMP/job.sh" <<-EOF
+		echo began >>$TMP/job
+		sleep 75
+		echo ended >>$TMP/job
+	EOF
+	cat >/etc/sentinel/supervisor/wait.yaml <<-EOF
+		version: 1
+		jobs:
+		  - name: lifecycle-wait
+		    schedule: "* * * * *"
+		    command: /bin/sh
+		    args: ["$TMP/job.sh"]
+		    on_shutdown: wait
+	EOF
+	check "start" svc start
+	check "started" started
+	check "the job runs" wait_for 70 grep -qx began "$TMP/job"
+	pid=$(daemon_pid)
+	svc restart >"$TMP/out" 2>&1 &
+	restart=$!
+	check "systemctl status names the job" wait_for 10 status_names_the_job
+	check "sentinelctl status too" sh -c "sentinelctl status | grep -q '^stopping: waits for lifecycle-wait to end'"
+	check "sentineld goes on until the job ends" test "$(daemon_pid)" = "$pid"
+	check "restart" wait "$restart"
+	check "the job ended by itself" grep -qx ended "$TMP/job"
+	check "and succeeded" sh -c "journalctl -u sentineld.service --no-pager | grep 'supervisor job ended' | grep -q 'result=succeeded'"
+	check "started again" started
+	check "sentineld restarted (pid $pid)" test "$(daemon_pid)" != "$pid"
+
+	step="I second signal"
+	rm -f "$TMP/job"
+	check "the job runs again" wait_for 70 grep -qx began "$TMP/job"
+	svc stop >"$TMP/out" 2>&1 &
+	stop=$!
+	check "systemctl status names the job" wait_for 10 status_names_the_job
+	check "a second signal" systemctl kill --kill-who=main sentineld.service
+	check "sentineld ends within its shutdown_timeout (5 s)" wait_for 6 sh -c "! pgrep -f '^/usr/bin/sentineld '"
+	check "stop" wait "$stop"
+	refute "the job was stopped" grep -qx ended "$TMP/job"
+	check "and recorded as canceled" grep -Eq '"failure": *"canceled"' "$STATE/supervisor/state.json"
+	check "a clean stop" test "$(systemctl show -p Result --value sentineld.service)" = success
+	check "remove" remove_pkg
+}
+status_names_the_job() {
+	systemctl show -p StatusText --value sentineld.service | grep -qF "waiting for 1 job to end before stopping: lifecycle-wait"
+}
+
 # D: unsafe paths stop the install (apk installs anyway and sentineld refuses
 # them at start); an existing group is reused, members and gid unchanged.
 sequence_preexisting() {
@@ -577,6 +636,7 @@ sequence_running
 sequence_bad_config
 sequence_service_secret
 sequence_stop_signal
+sequence_shutdown_wait
 sequence_preexisting
 sequence_purge
 sequence_custom_socket

@@ -284,7 +284,8 @@ func TestCompatRequests(t *testing.T) {
 }
 
 // core.status and core.audit keep the members they have only in some
-// states: a module directory that is not read, and a broken audit chain.
+// states: a module directory that is not read, a shutdown that waits for
+// jobs, and a broken audit chain.
 func TestCompatStatusVariants(t *testing.T) {
 	c, _ := controlHarness(t) // a directory of a disabled module is ignored
 	resp := c.call(t, api.CoreStatus.Name, "")
@@ -292,6 +293,17 @@ func TestCompatStatusVariants(t *testing.T) {
 		t.Fatal(resp.Error)
 	}
 	compareShape(t, "testdata/compat/results/core.status-ignored.json", resp.Result)
+
+	release := make(chan struct{})
+	c.d.mods[0].mod.(*testModule).wait = holdShutdown(release, "backup")
+	done := waitDaemon(t, c.d, "backup")
+	resp = c.call(t, api.CoreStatus.Name, "")
+	if resp.Error != nil {
+		t.Fatal(resp.Error)
+	}
+	compareShape(t, "testdata/compat/results/core.status-stopping.json", resp.Result)
+	close(release)
+	mustReturn(t, done)
 
 	b := brokenAuditHarness(t)
 	resp = b.call(t, api.CoreStatus.Name, "")

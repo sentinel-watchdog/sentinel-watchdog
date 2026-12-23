@@ -156,6 +156,7 @@ func (d *Daemon) statusOf(snap Snapshot) api.Status {
 
 		NotifyAbandoned:   snap.NotifyAbandoned,
 		LogRecordsDropped: snap.LogRecordsDropped,
+		ShutdownWaiting:   snap.ShutdownWaiting,
 	}
 	for _, name := range slices.Sorted(maps.Keys(snap.Channels)) {
 		c := snap.Channels[name]

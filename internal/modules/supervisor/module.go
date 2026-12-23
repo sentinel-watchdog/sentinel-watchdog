@@ -275,13 +275,17 @@ type instance struct {
 	samplesMemory bool
 	// redact masks secrets in what processes print: the configuration's
 	// and the values of the processes' environments (D-086).
-	redact  masker
-	store   *state.Store
-	life    context.Context // the module's own lifetime, parent of every loop
-	cancel  context.CancelFunc
-	slots   chan struct{} // max_concurrent_checks
-	workers sync.WaitGroup
-	checks  sync.WaitGroup // check goroutines, stalled ones included
+	redact masker
+	store  *state.Store
+	life   context.Context // the module's own lifetime, parent of every loop
+	cancel context.CancelFunc
+	// jobLife is the lifetime of the job loops, inside life: the wait of a
+	// shutdown ends it with endJobLoops, so that no job runs again (D-119).
+	jobLife     context.Context
+	endJobLoops context.CancelFunc
+	slots       chan struct{} // max_concurrent_checks
+	workers     sync.WaitGroup
+	checks      sync.WaitGroup // check goroutines, stalled ones included
 	// audits holds the memory stops' audit records still being written
 	// after their bound (recordBounded): Stop waits for them last.
 	audits  sync.WaitGroup
@@ -302,6 +306,9 @@ type instance struct {
 	// runsCollected: Stop, or a reload that disarmed processes, has
 	// collected the runs to stop; a run launched from now on stops itself.
 	runsCollected bool
+	// waitCollected: the wait of a shutdown has collected the runs it waits
+	// for; a run launched from now on stops itself.
+	waitCollected bool
 	// cleaning maps a name to the cleanup that owns its group record
 	// until it ends (startCleanup): a loop for that name waits for it.
 	cleaning map[string]chan struct{}
@@ -441,6 +448,7 @@ func (in *instance) Start(ctx context.Context, rt module.Runtime) error {
 	}
 	ctx, cancel := context.WithCancel(context.Background()) // the module's own lifetime
 	in.life, in.cancel = ctx, cancel
+	in.jobLife, in.endJobLoops = context.WithCancel(ctx)
 	in.slots = make(chan struct{}, in.settings.MaxConcurrentChecks)
 	if stale := in.staleRecords(); len(stale) > 0 {
 		in.startCleanup(ctx, stale)
@@ -702,11 +710,7 @@ func (in *instance) waitLoops(ctx context.Context) {
 			loops = append(loops, s.done)
 		}
 	}
-	for _, j := range slices.Concat(in.jobs, slices.Collect(maps.Values(in.retiredJobs))) {
-		if j.done != nil { // nil: idle, never started
-			loops = append(loops, j.done)
-		}
-	}
+	loops = append(loops, in.jobLoopsLocked()...)
 	in.mu.Unlock()
 	for _, done := range loops {
 		select {
@@ -715,6 +719,18 @@ func (in *instance) waitLoops(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// jobLoopsLocked returns what the end of each job's loop closes; the caller
+// holds in.mu.
+func (in *instance) jobLoopsLocked() []<-chan struct{} {
+	var loops []<-chan struct{}
+	for _, j := range slices.Concat(in.jobs, slices.Collect(maps.Values(in.retiredJobs))) {
+		if j.done != nil { // nil: idle, never started
+			loops = append(loops, j.done)
+		}
+	}
+	return loops
 }
 
 // waitGroup waits for wg until ctx ends. The goroutine that waits ends

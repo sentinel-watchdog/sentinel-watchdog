@@ -56,11 +56,15 @@ Clean stop within
 .IR daemon.shutdown_timeout ;
 during the start, cancel it.
 A second signal ends the process at once.
+While the stop waits for jobs with
+.BR "on_shutdown: wait" ,
+the second signal only ends the wait: the jobs are stopped.
 .TP
 .B SIGHUP
 Reload the configuration, as
 .B sentinelctl reload
 does; a burst counts as one, and the result is only logged.
+Ignored while the daemon stops.
 .SH EXIT STATUS
 .IP 0
 Clean stop, or

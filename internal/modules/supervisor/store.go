@@ -349,7 +349,8 @@ func digestProcess(s Service) string {
 // digestJob covers what a run of j does and when it runs: the program as
 // for a process service, the schedule, the zone it is read in, the
 // timeout and the policies. Not in it: enabled and the route, as for
-// services. A changed digest starts the job from now (Q3).
+// services, and on_shutdown, which changes no run's slot (D-119). A changed
+// digest starts the job from now (Q3).
 func digestJob(j Job) string {
 	d := newDigester()
 	d.field("job")

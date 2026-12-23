@@ -96,10 +96,10 @@ func (in *instance) launchRun(ctx context.Context, j *job, a *runAdmission) {
 	}
 	in.runRecs[id] = rec
 	in.runs[id] = r
-	// Stop collected the runs, a reload disarmed them, or a reload ended the
-	// job's loop, while the launch was on its way: it is stopped at once
-	// (review 3c-4a C4, R2).
-	late := in.runsCollected || !in.processes || j.ending
+	// Stop or the wait of a shutdown collected the runs, a reload disarmed
+	// them, or a reload ended the job's loop, while the launch was on its
+	// way: it is stopped at once (review 3c-4a C4, R2).
+	late := in.runsCollected || in.waitCollected || !in.processes || j.ending
 	in.gen++
 	gen := in.gen
 	in.mu.Unlock()

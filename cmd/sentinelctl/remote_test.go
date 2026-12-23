@@ -599,6 +599,26 @@ func TestServiceStatusMemory(t *testing.T) {
 	}
 }
 
+// D-119: status says that sentineld is stopping and which jobs it waits
+// for, and nothing at any other time.
+func TestStatusShutdownWaiting(t *testing.T) {
+	for want, waiting := range map[string][]string{
+		"\n\nstopping: waits for backup, report to end\n\nMODULE": {"backup", "report"}, "\n\nMODULE": nil,
+	} {
+		raw, err := json.Marshal(api.Status{Version: "1.0.0", ShutdownWaiting: waiting})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var b strings.Builder
+		if err := render(&b, api.CoreStatus, raw); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(b.String(), want) || strings.Contains(b.String(), "stopping") != (waiting != nil) {
+			t.Errorf("want %q in:\n%s", want, b.String())
+		}
+	}
+}
+
 // Phase 3c-4a: list and status show jobs, alone or beside services.
 func TestRenderJobs(t *testing.T) {
 	at := time.Date(2026, 11, 3, 2, 30, 0, 0, time.UTC)

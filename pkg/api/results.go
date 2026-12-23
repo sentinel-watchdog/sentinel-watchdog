@@ -33,6 +33,9 @@ type Status struct {
 	// the log destination did not keep up (a full stderr pipe, a stalled
 	// journald): sentineld drops them rather than wait.
 	LogRecordsDropped uint64 `json:"log_records_dropped"`
+	// ShutdownWaiting names the jobs a shutdown in progress waits for
+	// (on_shutdown: wait, D-119); absent at any other time.
+	ShutdownWaiting []string `json:"shutdown_waiting,omitempty"`
 }
 
 // ReloadInfo summarises a reload for status.

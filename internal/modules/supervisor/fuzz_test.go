@@ -44,9 +44,9 @@ func FuzzConfigure(f *testing.F) {
 	f.Add("version: 1\njobs:\n  - {name: a, schedule: \"*/${TOKEN} * * * *\", command: /bin/sh}\n")
 	f.Add("version: 1\njobs:\n  - {name: a, type: cron, schedule: \"@daily\", timezone: Asia/Kolkata, timeout: 24h, " +
 		"script: \"echo ${TOKEN}\", user: worker, group: staff, environment: {K: \"${TOKEN}\"}, output: discard, " +
-		"stop_signal: INT, stop_timeout: 5m, concurrency_policy: forbid, missed_runs: skip, enabled: false}\n")
+		"stop_signal: INT, stop_timeout: 5m, concurrency_policy: forbid, missed_runs: skip, on_shutdown: wait, enabled: false}\n")
 	f.Add("version: 1\nservices:\n  - {name: a, command: /bin/sh}\njobs:\n  - {name: a, schedule: \"0 0 30 2 *\", command: /bin/sh, " +
-		"concurrency_policy: replace, missed_runs: run_once, recovery: {}, timeout: 0s, timezone: \"${TOKEN}\"}\n")
+		"concurrency_policy: replace, missed_runs: run_once, on_shutdown: null, recovery: {}, timeout: 0s, timezone: \"${TOKEN}\"}\n")
 	f.Add("version: 1\nsettings: {max_concurrent_runs: 0}\njobs:\n  - {name: a, schedule: \"@daily\", command: /bin/sh, concurrency_policy: allow}\n")
 	f.Fuzz(func(t *testing.T, body string) {
 		dir := t.TempDir()
@@ -84,7 +84,8 @@ func FuzzConfigure(f *testing.F) {
 			d := j.def
 			if _, dup := in.byName[d.Name]; dup || d.Schedule == nil || d.Location == nil || d.Timeout < minJobTimeout ||
 				d.Timeout > maxJobTimeout || !slices.Contains([]string{concurrencyForbid, concurrencyAllow, concurrencyReplace}, d.Concurrency) ||
-				!slices.Contains([]string{missedSkip, missedRunOnce}, d.Missed) {
+				!slices.Contains([]string{missedSkip, missedRunOnce}, d.Missed) ||
+				!slices.Contains([]string{shutdownStop, shutdownWait}, d.OnShutdown) {
 				t.Fatalf("accepted job %+v", d)
 			}
 			checkAcceptedProcess(t, Service{Name: d.Name, Type: typeProcess, Process: d.Program,

@@ -83,7 +83,9 @@ type job struct {
 	ending bool
 }
 
-// startJob starts the loop of j in its own lifetime inside ctx.
+// startJob starts the loop of j in its own lifetime inside ctx, the job
+// loops' (jobLife): once the wait of a shutdown has ended it, the loop
+// returns before it looks at a slot.
 func (in *instance) startJob(ctx context.Context, j *job) {
 	ctx, cancel := context.WithCancel(ctx)
 	in.mu.Lock()
@@ -278,12 +280,12 @@ func (in *instance) startJobs(ctx context.Context, orphans []string) {
 	jobs := slices.DeleteFunc(slices.Clone(in.jobs), func(j *job) bool { return !j.runnable(in.processes) })
 	in.mu.Unlock()
 	for _, j := range jobs {
-		in.startJob(ctx, j)
+		in.startJob(in.jobLife, j)
 	}
 }
 
 // classifyJobsLocked compares the jobs of nx with the running ones: a job
-// whose digest, enabled flag and arming are unchanged keeps its loop and
+// whose digest, on_shutdown, enabled flag and arming are unchanged keeps its loop and
 // state (its route is swapped with every route); any other configured one
 // gets a new loop, and the loops of changed and removed jobs end. A job
 // that a stuck loop kept from starting is started again (review 3c-4a R3).
@@ -294,7 +296,7 @@ func (in *instance) classifyJobsLocked(nx *instance) (start, end []*job) {
 	for _, j := range nx.jobs {
 		cur := in.jobByName[j.def.Name]
 		if cur != nil && cur.digest == j.digest && cur.def.Disabled == j.def.Disabled && in.processes == nx.processes &&
-			cur.blocked != blockedReload {
+			cur.def.OnShutdown == j.def.OnShutdown && cur.blocked != blockedReload {
 			continue
 		}
 		start = append(start, j)
@@ -400,7 +402,7 @@ func (in *instance) reconfigureJobs(ctx context.Context, nx *instance, start []*
 	}
 	unfinished := stopRunsWithin(ctx, runs)
 	for _, j := range launch {
-		in.startJob(in.life, j)
+		in.startJob(in.jobLife, j)
 	}
 	var errs []error
 	if len(stuck) > 0 {
@@ -521,7 +523,7 @@ func (in *instance) enableJob(j *job, request string) actionResult {
 	armed := in.processes
 	in.mu.Unlock()
 	if armed {
-		in.startJob(in.life, j)
+		in.startJob(in.jobLife, j)
 	}
 	in.auditAction("job", j.def.Name, actEnable, request, audit.ResultOK)
 	return actionResult{changed: true}
