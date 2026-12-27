@@ -141,7 +141,7 @@ delivers nothing.
   than `retry.max_delay`. After the last attempt the event is counted as
   failed for that channel.
 - **Accepted status.** Any 2xx, or exactly the codes in
-  `success_status_codes`. A 3xx is never a success.
+  `success_status_codes`. A 1xx or a 3xx is never a success.
 - **Repeat interval.** With `repeat_interval` set, the same event (same
   module, source, source type and event type) is delivered at most once
   per interval; the next delivery carries `suppressed_count`. Default `0s`:
@@ -168,7 +168,10 @@ delivers nothing.
   by group or others, in a directory checked like the configuration's; it
   may be a link only to another file of the same directory (name a system
   bundle such as RHEL's by its real file, or omit `tls.ca_file` for the
-  system roots).
+  system roots). The bundle is read at start and when the channels change:
+  after replacing its content under the same path, also to stop trusting a
+  CA, restart sentineld.
+- **Upgrades.** An answer `101 Switching Protocols` is a failure.
 - **No proxy.** The proxy environment (`HTTP_PROXY`, `HTTPS_PROXY`) is
   ignored, as for the supervisor's HTTP checks: a variable in sentineld's
   environment must not send a channel's headers through another host.

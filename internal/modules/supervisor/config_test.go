@@ -156,6 +156,13 @@ func TestCentralBlockRejectsKeys(t *testing.T) {
 	requireProblems(t, err, []string{"sentinel.yaml", `unknown field "interval"`})
 }
 
+// The switch that lets root start programs takes a boolean, never a string.
+func TestArmingSwitchRefusesAString(t *testing.T) {
+	_, err := configure(t, map[string]string{"sentinel.yaml": centralFile + "    processes: \"yes\"\n",
+		"supervisor/a.yaml": "version: 1\n"}, newFakes().build)
+	requireProblems(t, err, []string{"sentinel.yaml", "without quotes"})
+}
+
 // ADR-0015 rule 4: no directory, or no services, starts empty with a warning.
 func TestEmptySupervisorWarns(t *testing.T) {
 	for name, files := range map[string]map[string]string{

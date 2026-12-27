@@ -167,6 +167,62 @@ func TestSocketModeGroupAndRemoval(t *testing.T) {
 	}
 }
 
+// B-071: without a configured group the socket has the daemon's group, not
+// the one it inherits from its directory (setgid on Linux, always on BSD).
+func TestSocketGroupIsNotInherited(t *testing.T) {
+	other := secondGroup(t)
+	path := socketPath(t)
+	dir := filepath.Dir(path)
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(dir, -1, other); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755|fs.ModeSetgid); err != nil {
+		t.Fatal(err)
+	}
+	opts := options(path, visitor)
+	opts.GID = -1
+	listenT(t, opts)
+	if gid := groupOf(t, path); gid != os.Getegid() {
+		t.Errorf("socket group %d, want the daemon's %d (directory %d)", gid, os.Getegid(), other)
+	}
+}
+
+func TestSocketHasTheConfiguredGroup(t *testing.T) {
+	path := socketPath(t)
+	opts := options(path, visitor)
+	opts.GID = secondGroup(t)
+	listenT(t, opts)
+	if gid := groupOf(t, path); gid != opts.GID {
+		t.Errorf("socket group %d, want the configured %d", gid, opts.GID)
+	}
+}
+
+// secondGroup returns a group of this user other than its effective one.
+func secondGroup(t *testing.T) int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(groups, func(g int) bool { return g != os.Getegid() })
+	if i < 0 {
+		t.Skip("needs a user with a second group")
+	}
+	return groups[i]
+}
+
+func groupOf(t *testing.T, path string) int {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return int(info.Sys().(*syscall.Stat_t).Gid)
+}
+
 // A crashed daemon's socket is replaced; a live socket, a second daemon and
 // anything that is not a socket are refused and left alone.
 func TestListenExistingEntries(t *testing.T) {
@@ -331,7 +387,7 @@ func pipeServer(peer authz.Peer, bindings ...Binding) *Server {
 	opts := options("", peer, bindings...)
 	opts.Timeout = DefaultTimeout
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{opts: opts, commands: map[string]Binding{}, admit: newAdmission(clock.Real()), ctx: ctx, cancel: cancel}
+	s := &Server{opts: opts, commands: map[string]Binding{}, admit: newAdmission(clock.Real()), denials: newDenialBudget(clock.Real()), ctx: ctx, cancel: cancel}
 	s.SetPolicy(opts.Policy)
 	for _, b := range opts.Bindings {
 		s.commands[b.Command.Name] = b
@@ -617,6 +673,161 @@ func TestPrivilegedRequestsAreAudited(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Audit 1.0 F-edebd61126: a denial is recorded within a deadline of its
+// own. The client chooses when its request ends, so with the exchange's
+// deadline it could leave no time for the record.
+func TestDenialHasItsOwnDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		op := Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo}
+		s := pipeServer(visitor, op)
+		var left time.Duration
+		s.opts.Recorder = recorderFunc(func(ctx context.Context, _ audit.Entry) (audit.Record, error) {
+			deadline, _ := ctx.Deadline()
+			left = time.Until(deadline)
+			return audit.Record{}, ctx.Err()
+		})
+		client, server := net.Pipe()
+		defer client.Close()
+		served := make(chan struct{})
+		go func() { defer close(served); s.serve(server, visitor, nil) }()
+		time.Sleep(DefaultTimeout - time.Millisecond)
+		go func() { _, _ = io.WriteString(client, `{"version":1,"command":"core.reload"}`+"\n") }()
+		if resp, err := api.ReadResponse(client); err != nil || resp.Error == nil || resp.Error.Code != api.CodePermissionDenied {
+			t.Fatalf("response %+v, %v", resp, err)
+		}
+		<-served
+		if left != DefaultTimeout {
+			t.Errorf("the denial had %s to be recorded, want its own %s", left, DefaultTimeout)
+		}
+	})
+}
+
+type recorderFunc func(context.Context, audit.Entry) (audit.Record, error)
+
+func (f recorderFunc) Record(ctx context.Context, e audit.Entry) (audit.Record, error) {
+	return f(ctx, e)
+}
+
+// Audit 1.0 F-622b84ef70, F-7dc1f4283b: denials share one budget of audit
+// records whatever uid they come from, so they cannot push the records of
+// actions out of the log; those past it are counted in the next one
+// recorded, and actions are always recorded.
+func TestDenialsHaveABudget(t *testing.T) {
+	c := clock.NewFake(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
+	op := Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo}
+	s := pipeServer(visitor, op)
+	s.denials = newDenialBudget(c)
+	rec := s.opts.Recorder.(*recorder)
+	const request = `{"version":1,"command":"core.reload"}` + "\n"
+	for i := range denialBurst + 25 {
+		peer := authz.Peer{UID: 100000 + uint32(i), GID: 1000}
+		if resp := roundTrip(t, s, peer, nil, request); resp.Error == nil || resp.Error.Code != api.CodePermissionDenied {
+			t.Fatalf("request %d: %+v", i, resp)
+		}
+	}
+	if n := len(rec.recorded()); n != denialBurst {
+		t.Fatalf("%d denials recorded, want %d", n, denialBurst)
+	}
+	if resp := roundTrip(t, s, root, nil, request); resp.Error != nil {
+		t.Fatalf("root: %+v", resp.Error)
+	}
+	if n := len(rec.recorded()); n != denialBurst+2 {
+		t.Errorf("an action was not recorded beside the denials: %d records", n)
+	}
+	c.Advance(denialEvery)
+	roundTrip(t, s, visitor, nil, request)
+	entries := rec.recorded()
+	if last := entries[len(entries)-1]; last.Result != audit.ResultDenied || last.Detail["not_recorded"] != "25" {
+		t.Errorf("last record %+v does not count the 25 denials left out", last)
+	}
+}
+
+// The refill of the denials' budget: one a minute, never more than the burst.
+func TestDenialBudgetRefill(t *testing.T) {
+	c := clock.NewFake(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
+	b := newDenialBudget(c)
+	taken := func(n int) (ok int) {
+		for range n {
+			if _, got := b.take(); got {
+				ok++
+			}
+		}
+		return ok
+	}
+	if got := taken(2 * denialBurst); got != denialBurst {
+		t.Fatalf("%d at once, want %d", got, denialBurst)
+	}
+	for i := range 4 {
+		c.Advance(15 * time.Second)
+		if got, want := taken(1), i/3; got != want {
+			t.Errorf("after %d s: %d, want %d", 15*(i+1), got, want)
+		}
+	}
+	c.Advance(24 * time.Hour)
+	if got := taken(2 * denialBurst); got != denialBurst {
+		t.Errorf("%d after a day idle, want %d", got, denialBurst)
+	}
+}
+
+// A denial whose record fails is counted, with those it reported, by the
+// next one recorded.
+func TestDenialCountSurvivesAFailedRecord(t *testing.T) {
+	c := clock.NewFake(time.Date(2026, 12, 23, 0, 0, 0, 0, time.UTC))
+	s := pipeServer(visitor, Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo})
+	s.denials = newDenialBudget(c)
+	rec, fail := s.opts.Recorder.(*recorder), false
+	s.opts.Recorder = recorderFunc(func(ctx context.Context, e audit.Entry) (audit.Record, error) {
+		if fail {
+			return audit.Record{}, context.DeadlineExceeded
+		}
+		return rec.Record(ctx, e)
+	})
+	deny := func() { roundTrip(t, s, visitor, nil, `{"version":1,"command":"core.reload"}`+"\n") }
+	for range denialBurst + 5 {
+		deny()
+	}
+	for _, want := range []string{"6", ""} { // the 5 and the failed one, once
+		c.Advance(denialEvery)
+		if want != "" {
+			fail = true
+			deny()
+			fail = false
+			c.Advance(denialEvery)
+		}
+		deny()
+		entries := rec.recorded()
+		if got := entries[len(entries)-1].Detail["not_recorded"]; got != want {
+			t.Errorf("not_recorded = %q, want %q", got, want)
+		}
+	}
+}
+
+// A denial waiting for a busy audit log does not hold back a shutdown.
+func TestDenialEndsWithTheServer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := pipeServer(visitor, Binding{Command: api.Command{Name: "core.reload", Tier: api.TierAdmin}, Run: echo})
+		waiting := make(chan struct{})
+		s.opts.Recorder = recorderFunc(func(ctx context.Context, _ audit.Entry) (audit.Record, error) {
+			close(waiting)
+			<-ctx.Done()
+			return audit.Record{}, ctx.Err()
+		})
+		client, server := net.Pipe()
+		defer client.Close()
+		served := make(chan struct{})
+		go func() { defer close(served); s.serve(server, visitor, nil) }()
+		go func() { _, _ = io.WriteString(client, `{"version":1,"command":"core.reload"}`+"\n") }()
+		go func() { _, _ = io.Copy(io.Discard, client) }()
+		<-waiting
+		start := time.Now()
+		s.cancel() // as Shutdown does
+		<-served
+		if d := time.Since(start); d != 0 {
+			t.Errorf("the denial went on for %s after the shutdown", d)
+		}
+	})
 }
 
 // B-044: a command that ends near its exchange's deadline still gets its

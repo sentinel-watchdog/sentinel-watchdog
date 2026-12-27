@@ -160,7 +160,7 @@ func (v *validator) channel(at loc, n *Channel) {
 		v.errorf(typ, "unknown notification type %q (supported: webhook)", n.Type)
 		return
 	}
-	if u := at.key("url"); v.httpURL(u, n.URL) && strings.HasPrefix(n.URL, "http://") {
+	if u := at.key("url"); v.httpURL(u, n.URL) == "http" {
 		v.warnf(u, "plain HTTP sends notification content unencrypted")
 	}
 	oneOf(v, at.key("method"), n.Method, channelVerbs)
@@ -181,6 +181,8 @@ func (v *validator) channel(at loc, n *Channel) {
 		switch {
 		case c < 100 || c > 599:
 			v.errorf(code, "%d is not a valid HTTP status code", c)
+		case c < 200:
+			v.errorf(code, "%d is an interim answer, never a success", c)
 		case c >= 300 && c < 400:
 			v.errorf(code, "%d is a redirect: redirects are never followed, so never a success", c)
 		}
@@ -243,24 +245,26 @@ func NumericID(s string) (id uint32, numeric bool, err error) {
 	return uint32(n), true, nil
 }
 
-func (v *validator) httpURL(p loc, raw string) bool {
+// httpURL checks a URL and returns its scheme, http or https (url.Parse
+// lowers its case), or "" when it reported a problem.
+func (v *validator) httpURL(p loc, raw string) string {
 	if raw == "" {
 		v.errorf(p, "is required")
-		return false
+		return ""
 	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		// url errors echo the input, which may contain secrets.
 		v.errorf(p, "is not a valid URL")
-		return false
+		return ""
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		v.errorf(p, "scheme must be http or https")
-		return false
+		return ""
 	}
-	if u.Host == "" {
+	if u.Hostname() == "" { // Host is ":8443" for a port alone
 		v.errorf(p, "host is missing")
-		return false
+		return ""
 	}
 	// url.Parse accepts any digits as a port; a delivery to port 0 or
 	// 70000 would fail only when an event is sent (B-027). The port is
@@ -268,10 +272,10 @@ func (v *validator) httpURL(p loc, raw string) bool {
 	if port := u.Port(); port != "" {
 		if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 			v.errorf(p, "port is out of range (1 - 65535)")
-			return false
+			return ""
 		}
 	}
-	return true
+	return u.Scheme
 }
 
 // headers checks the names and values of a channel's headers. Names are

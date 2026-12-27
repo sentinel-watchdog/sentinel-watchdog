@@ -452,7 +452,8 @@ version 1):
   decoder is strict (`encoding/json/v2`: no unknown or duplicate member,
   valid UTF-8, nothing after the object) and fuzzed.
 - Audit (D-077): a request for an operate or admin command is recorded
-  before it runs (`intent`, then `ok` or `failed`), or as `denied`; if the
+  before it runs (`intent`, then `ok` or `failed`), or as `denied`, within a
+  budget shared by all users (D-120); if the
   intent cannot be recorded the command does not run. Connections are
   limited per user (burst 10, then one per second; root is not limited
   and keeps the last slot).

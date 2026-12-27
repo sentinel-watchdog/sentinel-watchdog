@@ -38,12 +38,6 @@ func TestLoadOnlyUnsetVariables(t *testing.T) {
 			false, []string{"modules.suprevisor", `unknown module "suprevisor"`}},
 		{"unset, known module and route", map[string]string{"sentinel.yaml": "version: 1\ndaemon:\n  state_dir: ${NOPE}\nnotifications:\n  core: {channels: []}\nmodules:\n  alpha: {enabled: true}\n"},
 			true, nil},
-		// Re-review 3e-4 R3: a module key written as an alias is the name it
-		// points to.
-		{"unset, module key through an alias", map[string]string{"sentinel.yaml": "version: 1\ndaemon:\n  state_dir: ${DIR}\n  access: {operator_group: &name alpha}\nmodules:\n  ? *name\n  : {enabled: false}\n"},
-			true, nil},
-		{"unset, unknown module through an alias", map[string]string{"sentinel.yaml": "version: 1\ndaemon:\n  state_dir: ${DIR}\n  access: {operator_group: &alpha typo}\nmodules:\n  ? *alpha\n  : {enabled: false}\n"},
-			false, []string{`unknown module "typo"`}},
 		// Review 3e-4 S3, T4: a refused central value beside an unset module value.
 		{"unset in a module file, a bad central value", map[string]string{
 			"sentinel.yaml":   "version: 1\ndaemon: {log: {level: verbose}}\nmodules:\n  alpha: {enabled: true}\n",

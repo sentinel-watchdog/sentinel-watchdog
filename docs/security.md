@@ -43,7 +43,7 @@ yet, and where each guarantee is specified. The design-level analysis is the
 | State and audit files from a previous run | no | `os.Root`, `O_NOFOLLOW`, regular files only, mode `0600`, ownership checked after open, strict parsers with fuzz targets (T-07, T-16) |
 | Webhook receivers | with event content only | TLS verified unless explicitly disabled (warns), secrets only from the environment, redirects never followed ([notifications](notifications.md#security), D-072, T-06) |
 | Checked HTTP endpoints | no | no proxy and no keep-alive, response headers and body reads bounded, redirects followed only when `follow_redirects` is set and only within the origin; results reduced to fixed failure codes (D-080, D-082) |
-| Supervised programs and their output | no | the configured environment only, plus a default `PATH` when it sets none; `/dev/null` as stdin, their own process group, a parent-death signal, stopped with the group (D-084). Lines sent to the log or the journal are cut at 4 KiB, limited to 100 per second with bursts of 1000 for each stream (stdout, stderr) of each launch, and masked with the configuration's secrets and every `environment` value except `PATH` (D-086, D-100). `file` output is written as the program wrote it, with no size or rate limit, and redacted only when `supervisor logs` reads it; an output file that is a link, has more than one hard link or could be changed by another user is refused (T-14, T-15) |
+| Supervised programs and their output | no | the configured environment only, plus a default `PATH` when it sets none; `/dev/null` as stdin, their own session and process group (D-120), a parent-death signal, stopped with the group (D-084). Lines sent to the log or the journal are cut at 4 KiB, limited to 100 per second with bursts of 1000 for each stream (stdout, stderr) of each launch, and masked with the configuration's secrets and every `environment` value except `PATH` (D-086, D-100). `file` output is written as the program wrote it, with no size or rate limit, and redacted only when `supervisor logs` reads it; an output file that is a link, has more than one hard link or could be changed by another user is refused (T-14, T-15) |
 | The journal and output files read by `supervisor logs` | no | only configured sources, picked by name; `journalctl` at a fixed path with fixed options, as uid 65534 with group `systemd-journal` when sentineld is root. Program output is read only from entries journald recorded under sentineld's uid with `_TRANSPORT=journal`; a systemd service's logs are read by unit and hold whatever that unit's processes wrote. Lines bounded and redacted before any cut; terminal sequences quoted by the CLI (D-099, D-100, T-21, T-22) |
 | systemd's notify socket | with readiness only | fixed `KEY=value` lines; the status text carries module counts, no configuration value |
 | systemd (systemd services, D-093) | as root's | reached over systemd's private socket `/run/systemd/private` at a fixed path, which systemd opens to root only, so no other local user can send sentineld anything (the system bus would let any user send it signals that the D-Bus client decodes whole). Every write is bounded (5 s) and every call by the service's `timeout`; after a call is cancelled or times out, the connection is dropped. Single properties are read, never `GetAll` (a unit's `ExecStart` and `Environment` may hold secrets); each value is checked for type, length and vocabulary (`FuzzDecodeState`), and a reply that fails the checks decides nothing. One write, `RestartUnit` in mode `fail` (it never replaces a queued job), only behind `modules.supervisor.systemd_restart`, audited before it is sent, its job read back from the `Job` property (no signal subscribed); when its outcome is unknown, sentineld reads the unit and never sends the restart again (D-095). Residual: systemd's replies are read whole before they are checked (it is trusted) |
@@ -82,7 +82,10 @@ refused (`unavailable`).
 ## Audit
 
 ADR-0011, D-077. Every `operate` or `admin` request is recorded before it
-runs (`intent`, then `ok` or `failed`), denied ones too; a request that
+runs (`intent`, then `ok` or `failed`), denied ones too within a budget: 100
+at once, then one a minute for all users together. A denial past it is only
+logged, and the next one recorded counts those left out (`not_recorded`,
+D-120). A request that
 acts on a service or job carries its validated name as `target` (D-089).
 If the record cannot be written, the request is refused (fail closed).
 Automatic restarts and job launches need their audit intent the same way
@@ -153,8 +156,8 @@ CI artifact of a commit you have reviewed.
   as root without them, because the programs it supervises would inherit
   them (D-102, [operations](operations.md#run-under-systemd)); evaluation
   in backlog B-048.
-- A process that leaves its process group (`setsid`) escapes the stop of
-  its group ([supervisor](supervisor.md#process-services), T-15).
+- A child of a program that leaves its process group (`setsid`) escapes the
+  stop of its group ([supervisor](supervisor.md#process-services), T-15).
 - A size limit, rate limit or rotation for `file` output: a supervised
   program can fill the file system that holds its output file (T-19).
 - The firewall and its gates (T-04, T-05): Phase 4.

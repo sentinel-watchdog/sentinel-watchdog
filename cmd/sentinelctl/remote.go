@@ -18,6 +18,7 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf16"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/config"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/transport"
@@ -112,7 +113,7 @@ func remote(cmd api.Command, args []string, stdout, stderr io.Writer) int {
 			}
 			return exitFailure
 		}
-		fmt.Fprintf(stderr, "sentinelctl: %s (%s)\n", printable(resp.Error.Message), resp.Error.Code)
+		fmt.Fprintf(stderr, "sentinelctl: %s (%s)\n", printable(resp.Error.Message), printable(string(resp.Error.Code)))
 		return exitFailure
 	}
 	if *asJSON || cmd == api.CoreConfigShow {
@@ -121,7 +122,7 @@ func remote(cmd api.Command, args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "sentinelctl: invalid result:", err)
 			return exitFailure
 		}
-		fmt.Fprintln(stdout, string(out))
+		fmt.Fprintln(stdout, terminalJSON(out))
 		return exitOK
 	}
 	if err := render(stdout, cmd, resp.Result); err != nil {
@@ -625,6 +626,25 @@ func modulesTable(w io.Writer, mods []api.ModuleInfo) {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%t\t%s\n", printable(m.Name), printable(m.Availability), m.Enabled, printable(state))
 	}
+}
+
+// terminalJSON returns indented JSON with every character a terminal could
+// interpret written as an escape. JSON holds such characters only inside
+// strings (the indentation apart), so the value stays the same.
+func terminalJSON(v jsontext.Value) string {
+	var b strings.Builder
+	for _, r := range string(v) {
+		switch {
+		case r == '\n' || r == '\t' || unicode.IsGraphic(r):
+			b.WriteRune(r)
+		case r > 0xffff:
+			hi, lo := utf16.EncodeRune(r)
+			fmt.Fprintf(&b, `\u%04x\u%04x`, hi, lo)
+		default:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		}
+	}
+	return b.String()
 }
 
 // printable quotes a string that holds a character a terminal could

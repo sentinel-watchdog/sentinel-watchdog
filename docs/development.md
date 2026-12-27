@@ -754,8 +754,8 @@ pattern, where it is used and why.
   start requests over a channel; on `Close` it unlocks the thread before
   returning, so the thread goes back to the runtime's pool and does not
   exit ([executor.go](../internal/platform/executor/executor.go)).
-- `syscall.SysProcAttr`: `Setpgid` puts the child in a new process group
-  (pgid = pid), so `syscall.Kill(-pgid, sig)` signals the program and
+- `syscall.SysProcAttr`: `Setsid` makes the child lead a new session and
+  process group (pgid = pid), so `syscall.Kill(-pgid, sig)` signals the program and
   everything it started. `Credential{Uid, Gid, Groups}` switches identity,
   and a nil `Groups` with `NoSetGroups` false drops every supplementary
   group ([exec_linux.go](../internal/platform/executor/exec_linux.go)).

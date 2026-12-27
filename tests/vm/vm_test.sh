@@ -116,6 +116,26 @@ expect "up checks the new VMs" 'exec rocky9 cloud-init status --wait'
 if [ "$(cat "$tmp/out")" = "vm debian13 10.0.0.13 ssh-ed25519 KEYdebian13
 vm rocky9 10.0.0.19 ssh-ed25519 KEYrocky9" ]; then echo "ok   up prints one record per VM"; else fail "up output: $(cat "$tmp/out")"; fi
 
+# Root in a VM chooses its key file: only one base64 key is printed, and no
+# escape in it is expanded into another record (audit 1.0 F-ddd3bc5072).
+sed 's|echo "ssh-ed25519 KEY.*" ;;|cat "'"$tmp"'/key" ;;|' "$tmp/bin/incus" >"$tmp/incus_key"
+cp "$tmp/bin/incus" "$tmp/incus_saved"
+cat "$tmp/incus_key" >"$tmp/bin/incus"
+for key in 'ssh-ed25519 AAAA\nvm' 'ssh-ed25519 AAAA\\nvm' 'ssh-ed25519 AA-AA' 'ssh-ed25519  AAAA' 'ssh-rsa AAAA'; do
+	printf '%s\n' "$key" >"$tmp/key"
+	run "" up "$tmp/src" debian13
+	if [ "$status" -ne 0 ] && [ ! -s "$tmp/out" ]; then echo "ok   key refused: $key"; else fail "key $key: status $status, $(cat "$tmp/out")"; fi
+done
+sed 's|/key" ;;|/key"; exit 1 ;;|' "$tmp/incus_key" >"$tmp/bin/incus"
+printf 'ssh-ed25519 AAAA' >"$tmp/key"
+run "" up "$tmp/src" debian13
+if [ "$status" -ne 0 ] && [ ! -s "$tmp/out" ]; then echo "ok   key cut by a failed read"; else fail "cut key: status $status, $(cat "$tmp/out")"; fi
+cat "$tmp/incus_key" >"$tmp/bin/incus"
+printf 'ssh-ed25519 AAAA root@vm\nvm rocky9 10.0.0.1 ssh-ed25519 BBBB\n' >"$tmp/key"
+run "" up "$tmp/src" debian13
+if [ "$(cat "$tmp/out")" = "vm debian13 10.0.0.13 ssh-ed25519 AAAA" ]; then echo "ok   only the first line of the key file"; else fail "two-line key: $(cat "$tmp/out")"; fi
+cat "$tmp/incus_saved" >"$tmp/bin/incus"
+
 run "debian13 rocky9" up "$tmp/src" alpine322
 expect "up adds to the running set" 'apply vms = \["debian13", "rocky9", "alpine322"\]'
 expect "up checks only the VM it adds" 'exec debian13 cloud-init' '!'

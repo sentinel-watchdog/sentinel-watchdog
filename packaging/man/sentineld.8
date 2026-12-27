@@ -1,7 +1,7 @@
 .\" Manual page of sentineld, written by hand (D8, B-051); a Go test
 .\" (cmd/sentineld/man_test.go) fails when a flag or an exit code has no entry.
 .\" The date in .TH is the last change of the page.
-.TH SENTINELD 8 2026-12-23 "Sentinel Watchdog" "System Administration"
+.TH SENTINELD 8 2026-12-27 "Sentinel Watchdog" "System Administration"
 .SH NAME
 sentineld \- Sentinel Watchdog agent
 .SH SYNOPSIS
@@ -24,8 +24,9 @@ It runs as root, in the foreground, under systemd
 .RI ( sentineld.service ,
 Type=notify) or OpenRC
 .RI ( /etc/init.d/sentineld ).
-It changes nothing on the host until a module is enabled in the central
-configuration file.
+It acts on services only once a module is enabled in the central
+configuration file; without modules it still opens its state directory and
+audit log and serves the control socket.
 .PP
 At start it reads and validates the whole configuration; any problem stops
 it with every problem listed.
@@ -59,6 +60,13 @@ A second signal ends the process at once.
 While the stop waits for jobs with
 .BR "on_shutdown: wait" ,
 the second signal only ends the wait: the jobs are stopped.
+That wait comes before
+.I daemon.shutdown_timeout
+and can last as long as the jobs' own
+.IR timeout ;
+systemd is asked for the time, while under OpenRC
+.I retry
+in the init script must cover it.
 .TP
 .B SIGHUP
 Reload the configuration, as

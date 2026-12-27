@@ -133,10 +133,10 @@ check_vm() {
 			;;
 		rocky*) selinux_on "$1" ;;
 		debian* | ubuntu*)
-			[ "$(vm_exec "$1" cat /sys/module/apparmor/parameters/enabled)" = Y ] || die "$1: AppArmor is not enabled"
+			[ "$(vm_exec "$1" cat /sys/module/apparmor/parameters/enabled | head -c 16)" = Y ] || die "$1: AppArmor is not enabled"
 			;;
 	esac
-	echo "$1: kernel $(vm_exec "$1" uname -r), image $(incus config get "local:$1" volatile.base_image --project "$PROJECT" | cut -c1-12)" >&2
+	echo "$1: kernel $(vm_exec "$1" uname -r | head -c 128), image $(incus config get "local:$1" volatile.base_image --project "$PROJECT" | cut -c1-12)" >&2
 }
 
 # record <vm>: the VM's line of output, with its address now, after any
@@ -148,18 +148,19 @@ record() {
 		echo "vm.sh: $1: no IPv4 address" >&2
 		return 1
 	fi
-	if ! key=$(vm_exec "$1" cat /etc/ssh/ssh_host_ed25519_key.pub); then
-		echo "vm.sh: $1: cannot read the SSH host key" >&2
-		return 1
-	fi
+	# Root in the VM chooses this text: cut on this side, then one key in base64, printed with
+	# printf, since echo may expand escapes in it into another record.
+	# A read that fails leaves a "!" after what it printed: a cut key is not a key.
+	key=$({ vm_exec "$1" cat /etc/ssh/ssh_host_ed25519_key.pub || printf '!'; } | head -c 1024)
+	key=$(printf '%s\n' "$key" | sed -n '1s/^ssh-ed25519 \([A-Za-z0-9+/=]\{1,\}\)\( .*\)\{0,1\}$/\1/p')
 	case $key in
-		"ssh-ed25519 "?*) ;;
+		?*) ;;
 		*)
 			echo "vm.sh: $1: no ed25519 SSH host key" >&2
 			return 1
 			;;
 	esac
-	echo "vm $1 $addr $(echo "$key" | cut -d' ' -f1,2)"
+	printf 'vm %s %s ssh-ed25519 %s\n' "$1" "$addr" "$key"
 }
 
 main() {

@@ -8,12 +8,14 @@ import (
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/platform/privilege"
 )
 
-// sysProcAttr puts the child in its own process group, kills it when the
+// sysProcAttr makes the child lead its own session and process group (a
+// process can join only a group of its own session, so no other program
+// can enter this one), kills it when the
 // forking thread (sentineld) dies, and sets its identity. Go sets the
 // parent-death signal after the identity change, so the kernel's reset of
 // that signal on a credential change does not apply.
 func sysProcAttr(c *privilege.Cred) (*syscall.SysProcAttr, error) {
-	attr := &syscall.SysProcAttr{Setpgid: true, Pdeathsig: syscall.SIGKILL}
+	attr := &syscall.SysProcAttr{Setsid: true, Pdeathsig: syscall.SIGKILL}
 	switch {
 	case c != nil:
 		// A nil Groups calls setgroups with no groups: supplementary groups
