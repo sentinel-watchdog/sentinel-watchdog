@@ -262,7 +262,7 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
 - [x] CHANGELOG 0.5.0 and the upgrade rehearsal from v0.4.0 on Debian and
   Rocky VMs (`task test-upgrade`); then the tag v0.5.0
 - [x] before 1.0: fixes from the two security audits of v0.5.0 (D-120)
-- [ ] root integration tests and upgrade rehearsal from v0.5.0 on Debian and
+- [x] root integration tests and upgrade rehearsal from v0.5.0 on Debian and
   Rocky VMs, CHANGELOG 0.5.1; then the tag v0.5.1
 - [ ] 3e-7 the candidate v0.5.1, the code meant to become v1.0.0, run for
   14 days on two hosts, then tag v1.0.0; a code change makes a new
