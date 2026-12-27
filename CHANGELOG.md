@@ -6,6 +6,48 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+Fixes from two security audits of v0.5.0 (D-120).
+
+### Changed
+
+- The audit records of denied requests share a budget: 100 at once, then one
+  a minute, for all users together. A denial past it is only logged, and the
+  next one recorded counts those left out (`not_recorded`). Allowed requests
+  are always recorded.
+- Configuration: a webhook URL with a port and no host, a 1xx code in
+  `success_status_codes`, a quoted `"yes"`, `"no"`, `"on"` or `"off"` as a
+  boolean, and a YAML alias as a key (`? *name`) are refused; they were
+  accepted. Aliases as values still work.
+- On Linux each supervised program leads its own session.
+
+### Fixed
+
+- A user with access to the socket could repeat denied requests until the
+  audit log had rotated the records of real actions away.
+- A supervised program could enter the process group of another one of the
+  same user and keep it from being started again.
+- A webhook that answered `101 Switching Protocols` blocked its channel for
+  ever, past its `timeout`.
+- A slow client could leave no time to record its denied request.
+- Without `daemon.socket_group` the control socket took the group of a setgid
+  directory, whose members could then read the status (B-071).
+- A webhook URL written `HTTP://` gave no warning about plain HTTP.
+- Lines dropped by the rate limit at the end of a program's output are
+  reported.
+- The cleanup of a process group no longer fails when an unrelated process
+  ends while it is read.
+- A channel's invalid `method` taken from the environment is masked in the
+  error.
+- `sentinelctl` escapes terminal control characters with `-json` and in a
+  peer's error code (B-069).
+
+### Documentation
+
+- A changed `tls.ca_file` of a webhook needs a restart; variables in `script`
+  become code; supplementary groups when sentineld is not root; shutdown time
+  with waiting jobs, the core without modules, and `enable`/`disable` on jobs
+  in the manual pages.
+
 ## [0.5.0] - 2026-12-23
 
 Preview: the candidate for 1.0 (D-116). Jobs that sentineld waits for at

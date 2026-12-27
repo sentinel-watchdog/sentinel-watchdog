@@ -16,12 +16,10 @@ const (
 	maxTrackedUsers = 1024
 )
 
-// admission is a token bucket per user. Every denied operate or admin
-// request costs a durable audit record, and the audit log keeps a bounded
-// number of bytes: without a limit, one local user looping requests could
-// push older evidence out of the log and hold every connection slot.
-// Limiting connections, before any request is read, keeps every request
-// that is read audited. Only the accept loop uses it: no lock.
+// admission is a token bucket per user: without a limit, one local user
+// looping requests could hold every connection slot. The audit records that
+// denied requests cost have their own limit (denialBudget). Only the accept
+// loop uses it: no lock.
 type admission struct {
 	clock clock.Clock
 	users map[uint32]*bucket
@@ -55,7 +53,7 @@ func (a *admission) allow(uid uint32) (ok, first bool) {
 		b = &bucket{tokens: admitBurst, at: now}
 		a.users[uid] = b
 	}
-	b.refill(now)
+	b.refill(now, admitBurst, admitRate)
 	if b.tokens < 1 {
 		first = !b.limited
 		b.limited = true
@@ -66,9 +64,10 @@ func (a *admission) allow(uid uint32) (ok, first bool) {
 	return true, false
 }
 
-func (b *bucket) refill(now time.Time) {
+// refill adds rate tokens per second since the last refill, up to burst.
+func (b *bucket) refill(now time.Time, burst, rate float64) {
 	if elapsed := now.Sub(b.at).Seconds(); elapsed > 0 {
-		b.tokens = min(admitBurst, b.tokens+elapsed*admitRate)
+		b.tokens = min(burst, b.tokens+elapsed*rate)
 	}
 	b.at = now
 }
@@ -76,7 +75,7 @@ func (b *bucket) refill(now time.Time) {
 // prune forgets the users whose bucket has refilled: they are idle.
 func (a *admission) prune(now time.Time) {
 	for uid, b := range a.users {
-		b.refill(now)
+		b.refill(now, admitBurst, admitRate)
 		if b.tokens >= admitBurst {
 			delete(a.users, uid)
 		}

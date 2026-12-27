@@ -79,7 +79,8 @@ func (w *LineWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// Close emits a last line without a newline, if any; after an abandoned
+// Close emits a last line without a newline, if any, and reports the lines
+// dropped since the last report; after an abandoned
 // copy it does nothing (the copy's lines are lost already). Like every
 // emit, the last line waits for the sink: sentineld's sinks do not wait
 // long (the logger's queue drops a line it cannot hold, a full journal is
@@ -92,6 +93,7 @@ func (w *LineWriter) Close() error {
 		w.line(false)
 	}
 	w.buf, w.cutting = w.buf[:0], false
+	w.reportDrops()
 	return nil
 }
 
@@ -105,14 +107,19 @@ func (w *LineWriter) line(cut bool) {
 		w.dropped.Add(1)
 		return
 	}
-	if d := w.dropped.Load(); d > w.reported {
-		w.emit(fmt.Sprintf("[%d lines dropped: output faster than %g lines/s]", d-w.reported, w.opts.Rate))
-		w.reported = d
-	}
+	w.reportDrops()
 	if cut {
 		s = trimToRune(s) + " [line cut]"
 	}
 	w.emit(s)
+}
+
+// reportDrops announces the lines dropped since the last announcement.
+func (w *LineWriter) reportDrops() {
+	if d := w.dropped.Load(); d > w.reported {
+		w.emit(fmt.Sprintf("[%d lines dropped: output faster than %g lines/s]", d-w.reported, w.opts.Rate))
+		w.reported = d
+	}
 }
 
 // allow takes a token from the bucket, refilled at Rate per second.

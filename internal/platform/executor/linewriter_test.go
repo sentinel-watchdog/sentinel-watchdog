@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +58,23 @@ func TestLineWriterRateLimit(t *testing.T) {
 	_, _ = w.Write([]byte("y\n"))
 	if got := (*lines)[3:]; len(got) != 2 || !strings.HasPrefix(got[0], "[7 lines dropped") || got[1] != "y" {
 		t.Errorf("after the pause: %q", got)
+	}
+}
+
+// Audit 1.0 F-5cadd0bcd4: lines dropped at the end of a stream are
+// reported when it closes, once: no later line would do it.
+func TestLineWriterReportsDropsAtClose(t *testing.T) {
+	for _, tail := range []string{"", "last"} { // with and without a final newline
+		t.Run("tail "+tail, func(t *testing.T) {
+			w, lines := collect(clock.NewFake(time.Unix(0, 0)), LineOptions{MaxLine: 100, Rate: 2, Burst: 3})
+			_, _ = w.Write([]byte(strings.Repeat("x\n", 10) + tail))
+			_ = w.Close()
+			_ = w.Close()
+			want := fmt.Sprintf("[%d lines dropped", 7+min(len(tail), 1))
+			if got := (*lines)[3:]; len(got) != 1 || !strings.HasPrefix(got[0], want) {
+				t.Errorf("after the burst %q, want one notice %q", got, want)
+			}
+		})
 	}
 }
 

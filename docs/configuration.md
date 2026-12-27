@@ -105,8 +105,9 @@ The loader rejects, with file and line number:
 - duplicate keys in any mapping (such as `enabled: true` followed by
   `enabled: false`, or a module listed twice), and YAML merge keys
   (`<<:`), which add keys that are not written in the file (D-071).
-  Anchors and aliases are allowed;
-- wrong value types (`shutdown_timeout: 30`, `enabled: "yes"`);
+  Anchors are allowed, and aliases as values, never as keys (`? *name`);
+- wrong value types (`shutdown_timeout: 30`, `enabled: "yes"`: a quoted
+  value is a string, never a boolean);
 - unknown module names, and enabling a module that is planned but not
   implemented in this release or not built into this binary;
 - unknown or not-yet-implemented notification types and unknown enum
@@ -176,7 +177,9 @@ EnvironmentFile=/etc/sentinel/secrets.env   # mode 0600, owner root
 are reduced to scheme and host and header values are masked except for
 well-known safe headers (`Content-Type`, `Accept`, `User-Agent`, …).
 An environment value that appears in the host or in a safe header is
-masked there too. Modules redact their own sections.
+masked there too. Modules redact their own sections. Do not put a secret in
+a host name, a unit name, a path or a schedule: those are shown in status,
+events and the audit log.
 
 Configuration problems never quote a value that came from an environment
 variable: it appears as `[REDACTED]` (values shorter than 4 bytes are
@@ -225,7 +228,7 @@ daemon:
 |---|---|---|
 | `socket` | `/run/sentinel/sentinel.sock` | absolute, clean, not `/`, ≤ 107 bytes; its lock `<socket>.lock` must give group and others no permission (sentineld refuses to start otherwise: `chmod 600` it) |
 | `socket_mode` | `"0660"` (when absent or null) | owner must have read/write, so `"0000"` is rejected; world-writable rejected |
-| `socket_group` | (none) | group allowed to connect: grants the `read` tier (ADR-0012) |
+| `socket_group` | (none) | group allowed to connect: grants the `read` tier (ADR-0012); without it the socket has sentineld's own group, root in the packages |
 | `state_dir` | `/var/lib/sentinel` | absolute, clean, not `/`; core and module state files, the audit log (`audit.jsonl`, `audit_head.json`, D-077) and the lock `sentineld.lock` (one daemon per state directory, D-092) live below it |
 | `timezone` | `Local` | IANA name; the time zone database is embedded. Cron jobs that set no `timezone` schedule in it |
 | `shutdown_timeout` | `30s` | 1s to 10m |
@@ -290,9 +293,9 @@ configured channels and the core's
 | `retry.delay` | `5s` | 0 to 24h |
 | `retry.backoff` | `exponential` | `fixed`, `exponential` |
 | `retry.max_delay` | `1m` | 0 to 24h, ≥ `delay` |
-| `success_status_codes` | any 2xx | 100 to 599, not 3xx (redirects are never followed) |
+| `success_status_codes` | any 2xx | 200 to 599, not 3xx (redirects are never followed) |
 | `repeat_interval` | `0s` (every event) | 0 to 24h; the same event (module, source, source type, event type) at most once per interval; at most 4096 events tracked per channel |
-| `tls.ca_file` | system roots | absolute path to a PEM bundle, not `/`; `validate` reads it for every enabled channel; a regular file owned by root or the daemon user, not group/other-writable; a link only to another file of the same directory |
+| `tls.ca_file` | system roots | absolute path to a PEM bundle, not `/`; `validate` reads it for every enabled channel; a regular file owned by root or the daemon user, not group/other-writable; a link only to another file of the same directory; new content under the same path needs a restart (see [notifications](notifications.md)) |
 | `tls.server_name` | from the URL | |
 | `tls.insecure_skip_verify` | `false` | warns |
 
@@ -360,7 +363,8 @@ an unknown module; another module is added only once it is decided
   routes. A change of `notifications.channels` replaces the dispatcher:
   deliveries still queued for the old channels are abandoned and counted
   in `sentinelctl status`, so nothing is sent to an endpoint just removed
-  or rotated.
+  or rotated. New content in a `tls.ca_file` whose path did not change is
+  not a change of the channel: it needs a restart.
 - **Restart required:** `socket`, `socket_mode`, `socket_group`,
   `state_dir` and `log.format` are bound at start-up. A reload keeps their
   running value and returns a warning.

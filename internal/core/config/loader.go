@@ -351,11 +351,7 @@ func (l *loader) checkCentralKeys(doc document) {
 	if n, ok := lookupKey(body, "modules"); ok && resolveAlias(n).Kind == yaml.MappingNode {
 		content := resolveAlias(n).Content
 		for i := 0; i+1 < len(content); i += 2 {
-			// A key written as an alias names what it points to, as when
-			// the block is decoded; an unexpanded one is undecided.
-			if key := resolveAlias(content[i]); !doc.unresolved[key] {
-				l.knownModule(key.Value, content[i].Line)
-			}
+			l.knownModule(content[i].Value, content[i].Line)
 		}
 	}
 }

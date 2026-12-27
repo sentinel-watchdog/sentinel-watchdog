@@ -74,8 +74,8 @@ write_config() {
 		case $2 in '' | *[!a-z0-9]*) bad_record "$line" ;; esac
 		case $5 in '' | *[!A-Za-z0-9+/=]*) bad_record "$line" ;; esac
 		valid_ipv4 "$3" || bad_record "$line"
-		case $seen in *" $2 "*) bad_record "$line" ;; esac
-		seen="$seen$2 "
+		case $seen in *" $2 "* | *" $3 "*) bad_record "$line" ;; esac
+		seen="$seen$2 $3 "
 		{
 			echo "Host $2"
 			echo "	HostName $3"
@@ -84,9 +84,10 @@ write_config() {
 			echo "	IdentitiesOnly yes"
 			echo "	UserKnownHostsFile $wc_dir/known_hosts"
 			echo "	StrictHostKeyChecking yes"
+			echo "	HostKeyAlias $2" # a key vouches for one VM, not for an address
 			[ -z "$wc_host" ] || echo "	ProxyCommand ssh -W %h:%p $wc_host"
 		} >>"$wc_cfg"
-		echo "$3 ssh-ed25519 $5" >>"$wc_known"
+		echo "$2 ssh-ed25519 $5" >>"$wc_known"
 	done
 	for want in $wc_want; do
 		case $seen in *" $want "*) ;; *) bad_record "no record for $want" ;; esac
@@ -157,7 +158,12 @@ main() {
 	remote="set -eu; t=\$(mktemp -d); trap 'rm -rf \"\$t\"' EXIT; tar -xf - -C \"\$t\"; chmod 700 \"\$t\"; sh \"\$t/vm.sh\" $cmd \"\$t\" $*"
 	if [ -n "$host" ]; then
 		echo "vm: $cmd on $host" >&2
-		ssh -- "$host" "$remote" <"$tmp/stage.tar" >"$tmp/records"
+		# The host may be compromised: a reply over 64 KiB (128 blocks of 512
+		# bytes) ends ssh with an error instead of filling the disk.
+		(
+			ulimit -f 128
+			ssh -- "$host" "$remote" <"$tmp/stage.tar" >"$tmp/records"
+		)
 	else
 		echo "vm: $cmd on this machine" >&2
 		SENTINEL_VM_DIR=$base sh -c "$remote" <"$tmp/stage.tar" >"$tmp/records"

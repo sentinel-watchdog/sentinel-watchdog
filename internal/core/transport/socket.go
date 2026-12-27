@@ -140,10 +140,13 @@ func (s *socket) setAccess(mode fs.FileMode, gid int) error {
 	if err := s.dir.Chmod(s.name, 0o600); err != nil {
 		return fmt.Errorf("transport: chmod %s: %w", s.path, err)
 	}
-	if gid >= 0 {
-		if err := s.dir.Lchown(s.name, -1, gid); err != nil {
-			return fmt.Errorf("transport: chown %s to gid %d: %w", s.path, gid, err)
-		}
+	if gid < 0 {
+		// Set too: in a setgid directory the socket has the directory's
+		// group, which nobody configured (B-071).
+		gid = os.Getegid()
+	}
+	if err := s.dir.Lchown(s.name, -1, gid); err != nil {
+		return fmt.Errorf("transport: chown %s to gid %d: %w", s.path, gid, err)
 	}
 	if err := s.dir.Chmod(s.name, mode.Perm()); err != nil {
 		return fmt.Errorf("transport: chmod %s: %w", s.path, err)

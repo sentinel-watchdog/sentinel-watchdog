@@ -74,7 +74,7 @@ const maxEqualNodes = 1 << 20
 // comparer compares two YAML nodes by what a decoder would see: kind,
 // resolved tag and the scalar's own text, so `007` and `7` differ (a
 // generic decode turned both into the integer 7: F9, 3e-6b). Aliases are
-// followed, in keys too; mapping key order does not count, list order does.
+// followed; mapping key order does not count, list order does.
 // Past its budget, or with a key that is not a scalar, it reports the nodes
 // as different: a module restarts, which is the safe side of a reload.
 type comparer struct{ budget int }
@@ -110,9 +110,8 @@ func (c *comparer) equal(a, b *yaml.Node) bool {
 
 // mappingEqual compares two mappings key by key, in any order. Each key is
 // read once into an index, charged to the budget. A key that is not a
-// scalar, or two keys that read the same once aliases are resolved (the
-// loader finds duplicates by their written text only), make the mapping
-// count as changed.
+// scalar makes the mapping count as changed; duplicates and aliases are
+// refused before (checkStructure).
 func (c *comparer) mappingEqual(a, b *yaml.Node) bool {
 	if len(a.Content) != len(b.Content) {
 		return false
@@ -137,24 +136,19 @@ func (c *comparer) mappingEqual(a, b *yaml.Node) bool {
 // mapKey is a mapping key as the decoder reads it.
 type mapKey struct{ tag, value string }
 
-// keys indexes the values of mapping m by their resolved keys. It reports
-// false for a key that is not a scalar, a key repeated, or the budget
-// spent.
+// keys indexes the values of mapping m by their keys. It reports false for
+// a key that is not a scalar, or the budget spent.
 func (c *comparer) keys(m *yaml.Node) (map[mapKey]*yaml.Node, bool) {
 	out := make(map[mapKey]*yaml.Node, len(m.Content)/2)
 	for i := 0; i+1 < len(m.Content); i += 2 {
 		if c.budget--; c.budget < 0 {
 			return nil, false
 		}
-		k := resolveAlias(m.Content[i])
-		if k == nil || k.Kind != yaml.ScalarNode {
+		k := m.Content[i]
+		if k.Kind != yaml.ScalarNode {
 			return nil, false
 		}
-		key := mapKey{k.ShortTag(), k.Value}
-		if _, dup := out[key]; dup {
-			return nil, false
-		}
-		out[key] = m.Content[i+1]
+		out[mapKey{k.ShortTag(), k.Value}] = m.Content[i+1]
 	}
 	return out, true
 }

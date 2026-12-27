@@ -83,6 +83,11 @@ func (w *Webhook) Send(ctx context.Context, body []byte) error {
 		return withoutURL(err)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusSwitchingProtocols {
+		// The body is now the raw connection, which the context no longer
+		// closes: reading it could block for ever.
+		return fmt.Errorf("webhook answered %d", resp.StatusCode)
+	}
 	// Reading a bounded part lets the connection be reused; the content is
 	// not used.
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxDrainBytes))

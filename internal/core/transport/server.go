@@ -15,6 +15,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,7 +68,7 @@ type Recorder interface {
 // Options configure a Server.
 type Options struct {
 	// Path, Mode and GID of the socket file (daemon.socket, socket_mode,
-	// the gid of socket_group or -1 to keep the daemon's).
+	// the gid of socket_group or -1 for the daemon's).
 	Path string
 	Mode fs.FileMode
 	GID  int
@@ -98,6 +99,7 @@ type Server struct {
 	sock     *socket
 	slots    chan struct{} // one token per connection being served
 	admit    *admission    // used by the accept loop only
+	denials  *denialBudget // audit records of denied requests
 	policy   atomic.Pointer[authz.Policy]
 
 	ctx    context.Context // ends handlers when the server closes
@@ -160,7 +162,7 @@ func Listen(opts Options) (*Server, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &Server{opts: opts, commands: commands, sock: sock, slots: make(chan struct{}, opts.MaxConns),
-		admit: newAdmission(opts.Clock), ctx: ctx, cancel: cancel, conns: map[net.Conn]bool{},
+		admit: newAdmission(opts.Clock), denials: newDenialBudget(opts.Clock), ctx: ctx, cancel: cancel, conns: map[net.Conn]bool{},
 		acceptConn: sock.listener.AcceptUnix}
 	s.SetPolicy(opts.Policy)
 	return s, nil
@@ -327,9 +329,7 @@ func (s *Server) respond(ex *exchange, peer authz.Peer, peerErr error) (api.Resp
 	if denied := policy.Authorize(peer, b.Command); denied != nil {
 		s.opts.Logger.Warn("control socket: permission denied", "command", req.Command, "uid", peer.UID, "gid", peer.GID)
 		if privileged {
-			// A denial never depends on the audit log: a failure is only logged.
-			_ = s.record(ex.ctx, peer, b.Command, target, audit.ResultDenied, "",
-				map[string]string{"tier": string(policy.Tier(peer))})
+			s.recordDenial(peer, b.Command, target, policy.Tier(peer))
 		}
 		return api.Response{Version: api.Version, Error: denied}, nil
 	}
@@ -395,6 +395,28 @@ func (s *Server) record(ctx context.Context, peer authz.Peer, cmd api.Command, t
 		s.opts.Logger.Error("control socket: audit record not written", "command", cmd.Name, "result", result, "uid", uid, "error", err)
 	}
 	return err
+}
+
+// recordDenial records a denied request, within the denials' budget (past
+// it, the log line of respond is its only trace, and the next denial
+// recorded counts it). It has a deadline of its own: the exchange's is
+// paced by the client, which could leave no time for the record. It ends
+// with the server, so that a busy audit log does not hold back a shutdown.
+// A denial never depends on the audit log: a failure is only logged.
+func (s *Server) recordDenial(peer authz.Peer, cmd api.Command, target string, tier api.Tier) {
+	skipped, ok := s.denials.take()
+	if !ok {
+		return
+	}
+	detail := map[string]string{"tier": string(tier)}
+	if skipped > 0 {
+		detail["not_recorded"] = strconv.Itoa(skipped)
+	}
+	ctx, cancel := context.WithTimeout(s.ctx, s.opts.Timeout)
+	defer cancel()
+	if err := s.record(ctx, peer, cmd, target, audit.ResultDenied, "", detail); err != nil {
+		s.denials.lost(skipped + 1)
+	}
 }
 
 // targetOf is the target of a request for cmd in its audit records: for a

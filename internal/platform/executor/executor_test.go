@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -551,6 +552,9 @@ func TestStartKillsAProcessWhoseGroupIsNotRecorded(t *testing.T) {
 	}{{"sleep", false}, {"leave-group", true}}
 	for _, tt := range tests {
 		t.Run(tt.mode, func(t *testing.T) {
+			if tt.leaves && runtime.GOOS == "linux" {
+				t.Skip("a program leads its session there and cannot leave its group")
+			}
 			e := newExecutor(t)
 			errCapture := errors.New("no record")
 			captured := make(chan int, 1) // the pid, once the process is where the row wants it

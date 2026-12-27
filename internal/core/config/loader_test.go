@@ -111,12 +111,21 @@ func TestLoadCentralErrors(t *testing.T) {
 		{"channel type unknown", channelDoc(`type: smtp, url: https://x.org`), []string{`unknown notification type "smtp"`}},
 		{"channel URL missing", channelDoc(`type: webhook`), []string{"notifications.channels[w].url", "is required"}},
 		{"channel URL host missing", channelDoc(`type: webhook, url: "https:///path"`), []string{"host is missing"}},
+		{"channel URL with a port only", channelDoc(`type: webhook, url: "https://:8443/path"`), []string{"host is missing"}},
+		{"quoted yes as a boolean", channelDoc(`type: webhook, url: "https://example.org", tls: {insecure_skip_verify: "yes"}`), []string{"without quotes"}},
+		{"quoted off as a boolean", channelDoc(`type: webhook, url: "https://example.org", enabled: 'off'`), []string{"without quotes"}},
 		{"channel method", channelDoc(`type: webhook, url: https://x.org, method: GET`), []string{"channels[w].method", "allowed: POST, PUT"}},
 		{"channel timeout", channelDoc(`type: webhook, url: https://x.org, timeout: 10m`), []string{"channels[w].timeout", "out of range"}},
 		{"retry attempts", channelDoc(`type: webhook, url: https://x.org, retry: {attempts: 50}`), []string{"retry.attempts", "out of range (1 - 10)"}},
 		{"retry delays", channelDoc(`type: webhook, url: https://x.org, retry: {delay: 2m, max_delay: 1m}`), []string{"retry.max_delay", "greater than or equal"}},
 		{"retry backoff", channelDoc(`type: webhook, url: https://x.org, retry: {backoff: linear}`), []string{"retry.backoff"}},
 		{"status code", channelDoc(`type: webhook, url: https://x.org, success_status_codes: [700]`), []string{"700 is not a valid HTTP status code"}},
+		{"tagged string as a boolean", channelDoc(`type: webhook, url: "https://example.org", tls: {insecure_skip_verify: !!str yes}`), []string{"without quotes"}},
+		{"block string as a boolean", "version: 1\nnotifications:\n  channels:\n    - name: w\n      type: webhook\n      url: https://example.org\n      enabled: |-\n        off\n", []string{"without quotes"}},
+		// The anchor is named like another field: the checks would read one key, the decoder the other.
+		{"alias as a key", "version: 1\nnotifications:\n  channels:\n    - name: &server_name insecure_skip_verify\n      type: webhook\n      url: https://example.org\n      tls:\n        ? *server_name\n        : \"yes\"\n", []string{"line 8", "alias cannot be a key"}},
+		{"alias as a key of the daemon block", "version: 1\nnotifications:\n  channels:\n    - {name: &state_dir socket_mode, type: webhook, url: 'https://example.org'}\ndaemon:\n  ? *state_dir\n  : \"0000\"\n", []string{"line 6", "alias cannot be a key"}},
+		{"interim status as success", channelDoc(`type: webhook, url: https://x.org, success_status_codes: [101]`), []string{"101 is an interim answer"}},
 		{"redirect status as success", channelDoc(`type: webhook, url: https://x.org, success_status_codes: [200, 302]`), []string{"302 is a redirect"}},
 		{"CA file relative", channelDoc(`type: webhook, url: https://x.org, tls: {ca_file: ca.pem}`), []string{"tls.ca_file", "absolute path"}},
 		{"bad header name", channelDoc(`type: webhook, url: https://x.org, headers: {"Bad Header": x}`), []string{"invalid header name"}},
@@ -210,6 +219,36 @@ notifications:
 	}
 }
 
+func TestLoadChannelMethodInAnyCase(t *testing.T) {
+	cfg := mustLoad(t, map[string]string{"sentinel.yaml": channelDoc(`type: webhook, url: "https://example.org", method: put`)}, nil)
+	if got := cfg.Notifications.Channels[0].Method; got != "PUT" {
+		t.Errorf("method %q, want PUT", got)
+	}
+}
+
+// Audit 1.0 (Codex): url.Parse accepts a scheme in any case.
+func TestLoadWarnsAboutPlainHTTPInAnyCase(t *testing.T) {
+	cfg := mustLoad(t, map[string]string{"sentinel.yaml": channelDoc(`type: webhook, url: "HTTP://example.org"`)}, nil)
+	if !hasWarning(cfg.Warnings, "plain HTTP") {
+		t.Errorf("no plain HTTP warning: %v", cfg.Warnings)
+	}
+}
+
+// Audit 1.0 (Codex): a quoted value stays a string also when it comes from
+// the environment; an unquoted one is typed after expansion.
+func TestLoadBooleanFromTheEnvironment(t *testing.T) {
+	doc := func(v string) map[string]string {
+		return map[string]string{"sentinel.yaml": channelDoc("type: webhook, url: \"https://example.org\", tls: {insecure_skip_verify: " + v + "}")}
+	}
+	_, err := load(t, doc(`"${SKIP}"`), map[string]string{"SKIP": "yes"})
+	requireProblem(t, err, "without quotes")
+	cfg := mustLoad(t, map[string]string{"sentinel.yaml": "version: 1\nnotifications:\n  channels:\n    - name: ops\n      type: webhook\n" +
+		"      url: https://example.org\n      tls:\n        insecure_skip_verify: ${SKIP}\n"}, map[string]string{"SKIP": "true"})
+	if !cfg.Notifications.Channels[0].TLS.InsecureSkipVerify {
+		t.Error("an unquoted boolean from the environment was not read")
+	}
+}
+
 func TestLoadModuleSwitches(t *testing.T) {
 	tests := []struct {
 		name string
@@ -224,6 +263,8 @@ func TestLoadModuleSwitches(t *testing.T) {
 		{"block not a mapping", "  alpha: [enabled]\n", []string{"modules.alpha", "must be a mapping"}},
 		{"duplicate module", "  alpha: {}\n  alpha: {}\n", []string{`line 4: duplicate key "alpha" (first defined on line 3)`}},
 		{"duplicate switch", "  alpha: {enabled: true, enabled: false}\n", []string{`duplicate key "enabled"`}},
+		{"alias key inside a key that is a list", "  planned:\n    ? [&processes processes, &block {enabled: true, *processes : true}]\n    : null\n  alpha: *block\n",
+			[]string{"line 4", "alias cannot be a key"}},
 		{"merge key in a module block", "  alpha: {<<: {enabled: true}}\n", []string{"merge keys (<<) are not supported"}},
 	}
 	for _, tt := range tests {
@@ -459,6 +500,9 @@ func TestLoadRedactsProblemPathsAndQuotedValues(t *testing.T) {
 		{"backtick in a quoted value", "notifications:\n  channels:\n    - name: w\n      type: webhook\n" +
 			"      url: https://example.org\n      retry: {attempts: '${TOKEN}'}\n",
 			"abc`defghijkl", "abc"},
+		// Audit 1.0 F-d298e55f1a: upper-cased before it was quoted.
+		{"channel method", "notifications:\n  channels:\n    - {name: w, type: webhook, url: 'https://example.org', method: '${TOKEN}'}\n",
+			"s3cret-token", "S3CRET-TOKEN"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -863,7 +907,7 @@ func TestShortSecretWarnings(t *testing.T) {
 
 // F4 (3e-6b): an explicit "0000" is not "unset"; it used to load as the
 // 0660 default, widening what the operator asked for. An absent or null key
-// still takes the default; a key written as an alias is the key it names.
+// still takes the default.
 func TestLoadSocketModeDefault(t *testing.T) {
 	tests := []struct {
 		name string
@@ -875,8 +919,6 @@ func TestLoadSocketModeDefault(t *testing.T) {
 		{"tilde", "version: 1\ndaemon: {socket_mode: ~}\n", DefaultSocketMode},
 		{"explicit", "version: 1\ndaemon: {socket_mode: \"0640\"}\n", 0o640},
 		{"explicit zero", "version: 1\ndaemon: {socket_mode: \"0000\"}\n", 0},
-		// Review 3e-6b (cr R1): the anchor's own name is a daemon key too.
-		{"zero through an alias key", "version: 1\nnotifications:\n  channels:\n    - name: &state_dir socket_mode\n      type: webhook\n      url: https://example.org/hook\ndaemon:\n  ? *state_dir\n  : \"0000\"\n", 0},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -254,6 +254,21 @@ func TestCleanupUnreadable(t *testing.T) {
 	}
 }
 
+// Audit 1.0 F-7810332230: Linux prints group and session -1 for a process
+// released while its stat is being read. It has ended: a scan skips it, and
+// still kills the members it finds.
+func TestCleanupSkipsAProcessReleasedDuringTheScan(t *testing.T) {
+	p := newFakeProc(
+		statLine(7, "unrelated", 'X', -1, -1, 1500),
+		statLine(101, "member", 'S', 100, 50, 1100))
+	if err := p.view().cleanup(context.Background(), rec, boot); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.killed, []int{101}) {
+		t.Errorf("killed %v, want [101]", p.killed)
+	}
+}
+
 // Cancellation ends a cleanup with ErrCleanupIncomplete.
 func TestCleanupCancelled(t *testing.T) {
 	p := newFakeProc(statLine(101, "leaf", 'S', 100, 50, 1001))

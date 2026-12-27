@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/audit"
 	"github.com/sentinel-watchdog/sentinel-watchdog/internal/core/authz"
@@ -124,6 +126,69 @@ func TestRemoteExplainsFailures(t *testing.T) {
 	}
 	if code, _, errOut := runCmd("status", "-socket", socket); code != exitFailure || !strings.Contains(errOut, "no access to") {
 		t.Errorf("no access: exit %d, %s", code, errOut)
+	}
+}
+
+// B-069: a peer chosen with -socket cannot send the terminal control
+// characters, neither in an error's code nor in a result printed as JSON.
+func TestRemoteEscapesThePeer(t *testing.T) {
+	tests := []struct{ name, answer string }{
+		{"error code", `{"version":1,"error":{"code":"bad\u009b31m","message":"no"}}`},
+		{"JSON result", "{\"version\":1,\"result\":{\"version\":\"1\u009b31m\"}}"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "sw") // short: a socket path has a limit
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(dir) })
+			l, err := net.Listen("unix", filepath.Join(dir, "s"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer l.Close()
+			go func() {
+				conn, err := l.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				_, _ = conn.Read(make([]byte, 4096))
+				_, _ = io.WriteString(conn, tt.answer+"\n")
+			}()
+			_, out, errOut := runCmd("status", "-json", "-socket", l.Addr().String())
+			if all := out + errOut; strings.ContainsRune(all, '\u009b') || !strings.Contains(all, `\u009b31m`) {
+				t.Errorf("not escaped: %q", all)
+			}
+		})
+	}
+}
+
+// Audit 1.0 F-ac4f12ffca: -json prints text a program chose. What a
+// terminal could interpret is escaped, and the value stays the same.
+func TestTerminalJSON(t *testing.T) {
+	const text = "a\u009b31mb\u202ec\u007fd \u00e8 \U0001f600 \U000e0001"
+	in, err := json.Marshal(map[string]string{"text": text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value := jsontext.Value(in)
+	if err := value.Indent(); err != nil {
+		t.Fatal(err)
+	}
+	out := terminalJSON(value)
+	for _, r := range out {
+		if r != '\n' && r != '\t' && !unicode.IsGraphic(r) {
+			t.Errorf("%U reaches the terminal: %q", r, out)
+		}
+	}
+	if !strings.Contains(out, "\u00e8 \U0001f600") {
+		t.Errorf("readable text was escaped: %s", out)
+	}
+	var got map[string]string
+	if err := json.Unmarshal([]byte(out), &got); err != nil || got["text"] != text {
+		t.Errorf("the value changed: %q, %v", got["text"], err)
 	}
 }
 

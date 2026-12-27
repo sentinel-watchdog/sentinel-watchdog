@@ -43,6 +43,7 @@ Host debian13
 	IdentitiesOnly yes
 	UserKnownHostsFile $tmp/good/known_hosts
 	StrictHostKeyChecking yes
+	HostKeyAlias debian13
 	ProxyCommand ssh -W %h:%p vmhost
 Host rocky9
 	HostName 10.231.66.21
@@ -51,9 +52,10 @@ Host rocky9
 	IdentitiesOnly yes
 	UserKnownHostsFile $tmp/good/known_hosts
 	StrictHostKeyChecking yes
+	HostKeyAlias rocky9
 	ProxyCommand ssh -W %h:%p vmhost
 EOF
-printf '10.231.66.20 ssh-ed25519 %s\n10.231.66.21 ssh-ed25519 %s\n' "$KEY_A" "$KEY_B" >"$tmp/want_known"
+printf 'debian13 ssh-ed25519 %s\nrocky9 ssh-ed25519 %s\n' "$KEY_A" "$KEY_B" >"$tmp/want_known"
 same "$tmp/good/ssh_config" "$tmp/want_config" ssh_config
 same "$tmp/good/known_hosts" "$tmp/want_known" known_hosts
 
@@ -132,6 +134,8 @@ refused "key with a comment" "vm debian13 10.0.0.2 ssh-ed25519 $KEY_A root@x"
 refused "key outside base64" "vm debian13 10.0.0.2 ssh-ed25519 AAAA-x"
 refused "duplicate name" "vm debian13 10.0.0.2 ssh-ed25519 $KEY_A
 vm debian13 10.0.0.3 ssh-ed25519 $KEY_B"
+refused "address of another VM" "vm debian13 10.0.0.2 ssh-ed25519 $KEY_A
+vm rocky9 10.0.0.2 ssh-ed25519 $KEY_B"
 refused "other first word" "Host debian13 10.0.0.2 ssh-ed25519 $KEY_A"
 refused "requested VM missing" "vm debian13 10.0.0.2 ssh-ed25519 $KEY_A" debian13 rocky9
 refused "empty reply for a requested VM" "" debian13
@@ -180,5 +184,20 @@ if [ -n "$(ls -A "$tmp/repo/inside")" ]; then
 	fail "linked SENTINEL_VM_DIR: files written in the repository"
 fi
 rejected "unknown command" "SENTINEL_VM_DIR=$out VMS=debian13" destroy
+
+# A host whose reply has no end is cut, and nothing is written (audit 1.0
+# F-1dda16a5f9). The stub sends 1 MiB, then marks that nobody cut it.
+mkdir -p "$tmp/bigbin" "$tmp/bigrepo/tests" "$tmp/big"
+git -C "$tmp/bigrepo" init -q
+cp -R "$(dirname "$CLIENT")" "$tmp/bigrepo/tests/vm"
+printf '#!/bin/sh\nhead -c 1048576 /dev/zero || exit 1\ntouch "%s/sent-whole"\n' "$tmp" >"$tmp/bigbin/ssh"
+chmod +x "$tmp/bigbin/ssh"
+status=0
+(cd "$tmp/bigrepo" && env PATH="$tmp/bigbin:$PATH" SENTINEL_VM_DIR="$tmp/big" VM_HOST=vmhost sh "$CLIENT" down) >/dev/null 2>&1 || status=$?
+if [ "$status" -eq 0 ] || [ -e "$tmp/sent-whole" ] || [ -e "$tmp/big/hosts/vmhost/ssh_config" ]; then
+	fail "oversized reply: exit $status"
+else
+	echo "ok   an oversized reply is cut"
+fi
 
 [ "$failures" -eq 0 ] || exit 1

@@ -94,6 +94,42 @@ func TestWebhookDoesNotFollowRedirects(t *testing.T) {
 	}
 }
 
+// Audit 1.0 (Codex): after a 101 the body is the raw connection, which
+// net/http no longer closes when the request's context ends. A receiver that
+// sends one and then nothing must not hold the channel's worker.
+func TestWebhookSwitchingProtocolsDoesNotBlock(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		conn, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer conn.Close()
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: x\r\n\r\n")
+		<-release
+	}))
+	defer srv.Close()
+	defer close(release) // runs first: Close waits for the handler
+	for name, success := range map[string][]int{"default codes": nil, "101 listed": {http.StatusSwitchingProtocols}} {
+		t.Run(name, func(t *testing.T) {
+			ch := webhookChannel(srv.URL)
+			ch.Timeout = config.Duration(time.Second)
+			ch.SuccessStatusCodes = success
+			sent := make(chan error, 1)
+			go func() { sent <- newWebhook(t, ch).Send(context.Background(), nil) }()
+			select {
+			case err := <-sent:
+				if err == nil || !strings.Contains(err.Error(), "answered 101") {
+					t.Errorf("err = %v, want the status refused", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Send still blocked long after its timeout")
+			}
+		})
+	}
+}
+
 // Errors never quote the URL, which often holds a token.
 func TestWebhookErrorsDoNotQuoteTheURL(t *testing.T) {
 	block := make(chan struct{})

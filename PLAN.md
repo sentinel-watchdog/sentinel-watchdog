@@ -143,7 +143,7 @@ sub-phase that is not `done`.
 | 3b | Supervisor: executor, processes, recovery | `done` | v0.2.0 (preview) |
 | 3c | Supervisor: systemd services, cron jobs, logs | `done` | v0.3.0 (preview) |
 | 3d | Packaging and release pipeline | `done` | v0.3.1 (preview): DEB/RPM/APK/tarball, signed checksums |
-| 3e | Hardening and stabilisation | `in progress` | v0.4.0 (preview), v0.5.0 (candidate), then v1.0.0 |
+| 3e | Hardening and stabilisation | `in progress` | v0.4.0 (preview), v0.5.0, v0.5.1 (candidates), then v1.0.0 |
 | 4a | Firewall: providers, nftables observe/plan/dry-run | `todo` | v1.1.0 (experimental) |
 | 4b | Firewall: enforcement, confirm, rollback | `todo` | v1.2.0 (experimental) |
 | 4c | Firewall: blocklists, CrowdSec remediation | `todo` | v1.3.0 (firewall stable) |
@@ -261,7 +261,10 @@ Schema and the OpenSSF badge moved after 1.0 (B-057, B-058).
   B-101 (D-116)
 - [x] CHANGELOG 0.5.0 and the upgrade rehearsal from v0.4.0 on Debian and
   Rocky VMs (`task test-upgrade`); then the tag v0.5.0
-- [ ] 3e-7 the candidate v0.5.0, the code meant to become v1.0.0, run for
+- [x] before 1.0: fixes from the two security audits of v0.5.0 (D-120)
+- [ ] root integration tests and upgrade rehearsal from v0.5.0 on Debian and
+  Rocky VMs, CHANGELOG 0.5.1; then the tag v0.5.1
+- [ ] 3e-7 the candidate v0.5.1, the code meant to become v1.0.0, run for
   14 days on two hosts, then tag v1.0.0; a code change makes a new
   candidate and starts the count again (D-116):
   - Debian 13 and Rocky 9, upgraded from v0.4.0 at the start, with a

@@ -90,6 +90,11 @@ func parseStat(b []byte) (stat, error) {
 	s.state = fields[0][0]
 	ids := [2]*int{&s.pgrp, &s.sid}
 	for i, dst := range ids {
+		// Linux prints -1 for a process released during the read: only a
+		// reaped one has lost its group.
+		if string(fields[2+i]) == "-1" {
+			return stat{}, ErrGone
+		}
 		v, err := strconv.ParseUint(string(fields[2+i]), 10, 31)
 		if err != nil {
 			return stat{}, errors.New("stat: invalid group or session id")

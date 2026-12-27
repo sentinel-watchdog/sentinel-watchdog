@@ -308,9 +308,9 @@ services:
 |---|---|---|
 | `command` | none | either `command` or `script` (D-005) |
 | `args` | none | with `command` only; at most 256, 4 KiB each, 64 KiB in all |
-| `script` | none | run as `<shell> -c <script>`; at most 64 KiB |
+| `script` | none | run as `<shell> -c <script>`; at most 64 KiB. A `${VARIABLE}` in it is expanded first and becomes part of the code that runs: use only values you trust, or pass the value through `environment` and write `"$NAME"` |
 | `shell` | `/bin/sh` | with `script` only; absolute |
-| `user`, `group` | sentineld's | names (from `/etc/passwd` and `/etc/group`, never NSS) or decimal ids; a numeric user needs a group; supplementary groups are always dropped |
+| `user`, `group` | sentineld's | names (from `/etc/passwd` and `/etc/group`, never NSS) or decimal ids; a numeric user needs a group; supplementary groups are dropped when sentineld runs as root; otherwise a program keeps sentineld's |
 | `working_dir` | `/` | absolute; checked when the process starts |
 | `environment` | none | the child's whole environment, plus `PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin` unless set; nothing of sentineld's own environment; at most 128 variables, names `[A-Za-z_][A-Za-z0-9_]*` up to 128 bytes, values without NUL up to 32 KiB, the `name=value` entries 128 KiB in all |
 | `output` | `log` | `log` (see [Output and its secrets](#output-and-its-secrets)), `discard`, or a `file` opened for appending, created with `mode` (default `"0640"`, never group- or other-writable); `log` and `file` are read back with [`supervisor logs`](#logs) |
@@ -346,7 +346,8 @@ sentineld executes the resolved file, keeping the configured path as
 ### How it runs
 
 Each process gets its own process group, `/dev/null` as stdin, and on
-Linux a parent-death signal: if sentineld dies, the process is killed.
+Linux its own session, so that no other program can enter its group, and a
+parent-death signal: if sentineld dies, the process is killed.
 When it is stopped (shutdown, a reload that changes its definition, or an
 operator's command), the stop signal goes to the whole group, then
 `SIGKILL` after `stop_timeout`. When the program exits by itself, what is
@@ -358,8 +359,8 @@ it kills what is left in that group. Only processes of the same boot, in
 the recorded group and session and not older than the recorded leader are
 killed.
 
-Residuals (D-084 (2), D-086): a process that leaves its group or session
-(`setsid`) escapes; after a `kill -9` of sentineld outside systemd, the
+Residuals (D-084 (2), D-086): a child process that leaves its group or
+session (`setsid`) escapes; after a `kill -9` of sentineld outside systemd, the
 leftovers run until sentineld starts again; a group and a session both
 reused by unrelated programs while sentineld was down would match. Under
 systemd, the packaged unit (`KillMode=mixed`) kills the whole tree as soon

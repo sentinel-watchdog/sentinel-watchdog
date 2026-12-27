@@ -115,7 +115,7 @@ func TestGroupRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := p.Group()
-	if g.Pgid != p.Pid() || g.Sid != self.sid || g.Start < self.start || g.Boot != e.boot || len(g.Boot) != 36 {
+	if g.Pgid != p.Pid() || g.Sid != p.Pid() || g.Start < self.start || g.Boot != e.boot || len(g.Boot) != 36 {
 		t.Errorf("group = %+v, pid %d, own sid %d", g, p.Pid(), self.sid)
 	}
 }

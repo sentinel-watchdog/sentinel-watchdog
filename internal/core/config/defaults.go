@@ -3,6 +3,7 @@ package config
 import (
 	"maps"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -48,7 +49,11 @@ func applyDefaults(c *Config) {
 
 func defaultChannel(n *Channel) {
 	setStr(&n.Method, defaultChannelMethod)
-	n.Method = strings.ToUpper(n.Method)
+	// Only a valid method is rewritten: a problem quotes any other, and
+	// redaction knows an environment value only as it was written.
+	if m := strings.ToUpper(n.Method); slices.Contains(channelVerbs, m) {
+		n.Method = m
+	}
 	if n.Timeout == 0 {
 		n.Timeout = defaultChannelTimeout
 	}

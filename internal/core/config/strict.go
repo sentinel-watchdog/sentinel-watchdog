@@ -32,6 +32,7 @@ var (
 // yaml.v3's KnownFields option is lost as soon as a custom UnmarshalYAML
 // calls Node.Decode, so strictness is enforced here instead, uniformly for
 // the whole tree (merge keys are rejected earlier by checkStructure).
+// Quoted booleans the decoder would accept are reported too.
 // Inline maps accept every key that matches no field, as yaml.v3 does.
 // Types implementing yaml.Unmarshaler validate themselves;
 // yaml.Node fields are left to whoever decodes them later.
@@ -77,6 +78,10 @@ func (w *fieldWalker) walk(node *yaml.Node, t reflect.Type) {
 	}
 
 	switch t.Kind() {
+	case reflect.Bool:
+		if quotedBool(node) {
+			w.errs = append(w.errs, fmt.Errorf("line %d: a string, not a boolean: write true or false without quotes", node.Line))
+		}
 	case reflect.Struct:
 		if node.Kind != yaml.MappingNode {
 			return // type mismatch is reported by the decoder
@@ -110,6 +115,14 @@ func (w *fieldWalker) walk(node *yaml.Node, t reflect.Type) {
 			w.walk(node.Content[i], t.Elem())
 		}
 	}
+}
+
+// quotedBool reports whether n is written as a string (quoted, a block or
+// tagged !!str; a plain scalar has style 0) that yaml.v3 would read as a
+// boolean ("yes", "off": YAML 1.1 words). Any other string is a type
+// mismatch the decoder reports.
+func quotedBool(n *yaml.Node) bool {
+	return n.Kind == yaml.ScalarNode && n.Style != 0 && n.ShortTag() == "!!str" && n.Decode(new(bool)) == nil
 }
 
 // yamlFields maps YAML keys to field types for struct t, flattening
