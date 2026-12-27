@@ -6,7 +6,13 @@ uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-Fixes from two security audits of v0.5.0 (D-120).
+## [0.5.1] - 2026-12-27
+
+Preview: the new candidate for 1.0 (D-116), with the fixes from two security
+audits of v0.5.0 (D-120). The configuration is stricter (below): when it is
+refused, a package upgrade prints the errors and leaves the previous
+sentineld running. This version, and not v0.5.0, runs for 14 days on two
+hosts before v1.0.0 (Phase 3e-7).
 
 ### Changed
 
@@ -924,7 +930,8 @@ Preview: the core (Phases 2a-2c) and the Supervisor's HTTP checks
   `*/2`) no longer takes part in the day-matching OR rule, as in Vixie
   cron and cronie.
 
-[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.5.1...HEAD
+[0.5.1]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.5.0...v0.5.1
 [0.5.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/sentinel-watchdog/sentinel-watchdog/compare/v0.3.0...v0.3.1
